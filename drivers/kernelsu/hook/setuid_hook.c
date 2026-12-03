@@ -13,6 +13,12 @@
 #include <linux/types.h>
 #include <linux/uaccess.h>
 #include <linux/uidgid.h>
+#ifdef CONFIG_KSU_SUSFS
+#include <linux/susfs_def.h>
+#include <linux/workqueue.h>
+#include "selinux/selinux.h"
+extern struct work_struct susfs_extra_works;
+#endif
 
 #include "policy/app_profile.h"
 #include "policy/allowlist.h"
@@ -71,6 +77,13 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
 
     // Handle kernel umount
     ksu_handle_umount(old_uid, new_uid);
+#ifdef CONFIG_KSU_SUSFS
+    if (is_zygote(current_cred()) && is_appuid(new_uid) &&
+        ksu_uid_should_umount(new_uid)) {
+        schedule_work(&susfs_extra_works);
+        susfs_set_current_proc_umounted();
+    }
+#endif
 
     return 0;
 }
