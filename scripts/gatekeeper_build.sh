@@ -31,7 +31,10 @@ while (( $# )); do
         *) echo "Error: unknown option: $1" >&2; exit 2 ;;
     esac
 done
-out_dir=$(readlink -m -- "${out_dir:-$HYOS_OUT_DIR/gatekeeper}")
+hyos_load_device "$device" || exit 1
+default_output="$HYOS_OUT_DIR/gatekeeper"
+if [[ $device == r8s ]]; then default_output="$default_output/$device"; fi
+out_dir=$(readlink -m -- "${out_dir:-$default_output}")
 src="$HYOS_TOOLS_DIR/gatekeeper-lineage/src"
 base="$HYOS_TOOLS_DIR/audio-lineage/base-lineage-20.0"
 module="$root/modules/exynos990/gatekeeper_hidl"
@@ -39,9 +42,18 @@ tc="$HYOS_AUDIO_NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64"
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 [[ -x $tc/bin/clang++ ]] || fail "NDK missing: $HYOS_AUDIO_NDK_DIR (bash scripts/dependencies.sh install audio)"
 [[ -d $base/system/libhidl ]] || fail "audio base sources missing: $base (bash scripts/audio_sources.sh prepare)"
-generator=''
-for g in "$HYOS_OUT_DIR"/audio/*/host-clang/hidl-gen; do [[ -x $g ]] && { generator=$g; break; }; done
-[[ -n $generator ]] || fail 'hidl-gen missing (bash scripts/audio_build.sh y2s --stage host).'
+generator="$HYOS_OUT_DIR/audio/$device/host-clang/hidl-gen"
+if [[ $device == y2slte && ! -x $generator ]]; then
+    generator="$HYOS_OUT_DIR/audio/y2s/host-clang/hidl-gen"
+fi
+[[ -x $generator ]] || fail "hidl-gen missing (bash scripts/audio_build.sh $device --stage host)."
+vendor_version=$(hyos_catalog VENDOR_VERSION) || exit 1
+lineage="$HYOS_OUT_DIR/extract/lineage/$HYOS_DEV_VENDOR_CODENAME/$vendor_version/fs/vendor/lib64"
+[[ -f $lineage/libteecl.so ]] || fail "Pinned LineageOS vendor for $device missing ($lineage)."
+shopt -s nullglob
+system=("$HYOS_OUT_DIR"/extract/hyperos/nezha/*/fs/system/system/lib64)
+shopt -u nullglob
+(( ${#system[@]} == 1 )) || fail 'Need one HyperOS system extraction.'
 mkdir -p "$out_dir/logs" "$src"
 exec 9> "$out_dir/.build.lock"
 flock -n 9 || fail 'gatekeeper build in progress.'
@@ -61,6 +73,8 @@ fetch() {
     mv -- "$dest.tmp" "$dest"
 }
 printf 'Fetching sources...\n'
+exec 8> "$src/.fetch.lock"
+flock 8
 fetch hardware/samsung https://github.com/LineageOS/android_hardware_samsung \
     a00397212858960874f3bb96f22091c14182064e /aidl/gatekeeper/teegris/ /teegris/teecl.h
 fetch system/gatekeeper https://android.googlesource.com/platform/system/gatekeeper \
@@ -69,6 +83,7 @@ fetch hardware/libhardware https://github.com/LineageOS/android_hardware_libhard
     d7f13275b6a210f56110b46609a2e83b2feccd99 /include/ /include_all/
 fetch hardware/interfaces https://github.com/LineageOS/android_hardware_interfaces \
     a0221f11248a924532444fc7de85d41998b9fe1e /gatekeeper/1.0/
+exec 8>&-
 
 # 2. HIDL headers of android.hardware.gatekeeper@1.0 and of the android.hidl base and manager it uses.
 printf 'Generating the HIDL headers...\n'
@@ -84,14 +99,10 @@ done
 # 3. Link inputs: the libraries the recovery provides.
 # The HIDL interface library and liblog come from the HyperOS system (the Samsung SM-G986B system
 # until 29/11/2026; the imported symbols and versions were checked identical).
-hyos_load_device "$device" || exit 1
-lineage=("$HYOS_OUT_DIR"/extract/lineage/"$HYOS_DEV_VENDOR_CODENAME"/*/fs/vendor/lib64)
-system=("$HYOS_OUT_DIR"/extract/hyperos/nezha/*/fs/system/system/lib64)
-((  ${#lineage[@]} == 1 && ${#system[@]} == 1 )) || fail "need one LineageOS $HYOS_DEV_VENDOR_CODENAME vendor and one HyperOS system extraction."
 link="$out_dir/link-input"
 rm -rf -- "$link"; mkdir -p "$link"
 for l in libhidlbase.so libutils.so libcutils.so libbase.so libc++.so libgatekeeper.so libteecl.so; do
-    cp -L -- "${lineage[0]}/$l" "$link/" || fail "missing ${lineage[0]}/$l"
+    cp -L -- "$lineage/$l" "$link/" || fail "missing $lineage/$l"
 done
 for l in android.hardware.gatekeeper@1.0.so liblog.so; do
     cp -L -- "${system[0]}/$l" "$link/" || fail "missing ${system[0]}/$l"
@@ -127,6 +138,7 @@ done
 needed=$("$tc/bin/llvm-readelf" -d "$artifact" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | sort | tr '\n' ' ')
 {
     printf 'artifact=bin/hw/android.hardware.gatekeeper@1.0-service.teegris\n'
+    printf 'device=%s\nvendor=%s\n' "$device" "$vendor_version"
     printf 'needed=%s\n' "$needed"
     for p in hardware/samsung system/gatekeeper hardware/libhardware hardware/interfaces; do
         printf 'source=%s %s %s\n' "$p" "$(git -C "$src/$p" remote get-url origin)" "$(git -C "$src/$p" rev-parse HEAD)"

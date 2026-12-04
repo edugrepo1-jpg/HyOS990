@@ -99,3 +99,20 @@ and r8s does not inherit it.
   and DTBO against SHA256SUMS. The workflow can also build the loader kernel
   separately and verify its kexec configuration. Creating the loader boot
   image still uses the external ShitBootloader userspace and build script.
+- 2026-12-03 — Reviewed the complete upstream build at `1fb97f7`. The fork
+  uses its normal port stages, with the same verified OS4.0.5.0.XPACNXM
+  system donor, r8s LineageOS vendor and GM kernel, r8s AVB footers and boot
+  template, and the upstream Virtual A/B fstab, first-stage init and payload
+  workflow. The shared-boot CI package is for initial integration and keeps a
+  single kernel across both logical slots. It skips the loader and leaves
+  prism alone. The release path is still gated on the external loader and
+  hardware OTA/rollback validation. The loader kernel itself built in run
+  47239891562 after disabling RT8547 there (requires the camera stack that
+  the loader omits). The Android kernel still includes RT8547.
+- 2026-12-03 — Recovery bridge preparation uses the pinned r8s vendor and
+  an r8s-specific output, avoiding accidental use of the S20+ vendor.
+  `audio_build.sh r8s --stage host` builds only the host HIDL generator,
+  which `gatekeeper_build.sh r8s` uses. The actual OrangeFox tree and CE
+  decryption must be validated separately. The official r8s tree declares
+  optical UDFPS at (540, 2144), radius 100. The maintained vendor HAL stays
+  in place until the HyperOS optical brightness path is validated.

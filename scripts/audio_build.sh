@@ -151,7 +151,7 @@ port=''
 out_dir=''
 while (( $# )); do
     case $1 in
-        y2s|y2slte) device=$1; shift ;;
+        y2s|y2slte|r8s) device=$1; shift ;;
         --install) install=true; shift ;;
         --stage|--jobs|--port-dir|--output)
             (( $# >= 2 )) || { printf 'Error: missing value for %s.\n' "$1" >&2; exit 2; }
@@ -161,7 +161,7 @@ while (( $# )); do
             esac
             shift 2 ;;
         --help|-h)
-            printf 'Usage: bash scripts/audio_build.sh [y2s|y2slte] [--stage host|generate|build|all|install] [--install] [--jobs N] [--port-dir DIR] [--output DIR]\n'
+            printf 'Usage: bash scripts/audio_build.sh [y2s|y2slte|r8s] [--stage host|generate|build|all|install] [--install] [--jobs N] [--port-dir DIR] [--output DIR]\n'
             exit 0 ;;
         *) printf 'Error: unknown option: %s\n' "$1" >&2; exit 2 ;;
     esac
@@ -169,11 +169,16 @@ done
 [[ $build_stage =~ ^(host|generate|build|all|install)$ && $jobs =~ ^[1-9][0-9]*$ ]] || {
     printf 'Error: invalid stage or number of jobs.\n' >&2; exit 2;
 }
+if [[ $device == r8s && $build_stage != host ]]; then
+    echo 'Error: the r8s uses its LineageOS audio HAL. Use --stage host to build hidl-gen for recovery.' >&2
+    exit 2
+fi
 if [[ $install == true && ( $build_stage == host || $build_stage == generate ) ]]; then
     echo 'Error: --install requires a full build or --stage install.' >&2
     exit 2
 fi
-hyos_check_dependencies audio-build build
+if [[ $build_stage == host ]]; then hyos_check_dependencies audio-build check-deps
+else hyos_check_dependencies audio-build build; fi
 sources=$(readlink -m -- "$HYOS_TOOLS_DIR/audio-lineage/base-lineage-20.0")
 port=$(readlink -m -- "${port:-$HYOS_OUT_DIR/port/$device}")
 out_dir=$(readlink -m -- "${out_dir:-$HYOS_OUT_DIR/audio/$device}")
