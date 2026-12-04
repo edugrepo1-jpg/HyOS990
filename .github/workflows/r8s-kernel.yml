@@ -6,12 +6,19 @@ on:
         description: Publish the kernel source without compiling
         type: boolean
         default: false
+      variant:
+        description: r8s kernel configuration to compile
+        type: choice
+        options:
+          - android
+          - loader
+        default: android
 
 permissions:
   contents: read
 
 concurrency:
-  group: r8s-kernel-${{ github.ref }}-${{ inputs.publish_only }}
+  group: r8s-kernel-${{ github.ref }}-${{ inputs.publish_only }}-${{ inputs.variant }}
   cancel-in-progress: false
 
 jobs:
@@ -95,18 +102,40 @@ jobs:
           path: out/tools/kernel
           key: ${{ steps.kernel-tools.outputs.cache-primary-key }}
       - name: Build only the r8s kernel
+        id: build
+        env:
+          VARIANT: ${{ inputs.variant }}
         run: |
-          bash scripts/lineage_kernel.sh r8s
-          config=out/kernel/build-lineage/r8s/.config
+          target=r8s
+          args=()
+          artifact=r8s-gm-v5-kernel
+          if [[ $VARIANT == loader ]]; then
+            target=r8s-loader
+            args+=(--loader)
+            artifact=r8s-gm-v5-loader-kernel
+          fi
+          bash scripts/lineage_kernel.sh r8s "${args[@]}"
+          config="out/kernel/build-lineage/$target/.config"
+          output="out/kernel/out-lineage/$target"
           grep -Fx 'CONFIG_MODEL_R8S=y' "$config"
-          grep -Fx 'CONFIG_KSU=y' "$config"
-          grep -Fx 'CONFIG_KSU_SUSFS=y' "$config"
-          (cd out/kernel/out-lineage/r8s && sha256sum --check SHA256SUMS)
-          install -m 0644 "$config" out/kernel/out-lineage/r8s/build.config
+          if [[ $VARIANT == loader ]]; then
+            grep -Fx 'CONFIG_HYOS_LOADER=y' "$config"
+            grep -Fx 'CONFIG_KEXEC=y' "$config"
+            if grep -Eq '^CONFIG_(TZDEV|KSU|KSU_SUSFS)=[ym]$' "$config"; then
+              echo 'A runtime-only feature is enabled in the loader kernel.' >&2
+              exit 1
+            fi
+          else
+            grep -Fx 'CONFIG_KSU=y' "$config"
+            grep -Fx 'CONFIG_KSU_SUSFS=y' "$config"
+          fi
+          (cd "$output" && sha256sum --check SHA256SUMS)
+          install -m 0644 "$config" "$output/build.config"
+          printf 'artifact=%s\noutput=%s\n' "$artifact" "$output" >> "$GITHUB_OUTPUT"
       - name: Upload r8s kernel and provenance
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: r8s-gm-v5-kernel
-          path: out/kernel/out-lineage/r8s/
+          name: ${{ steps.build.outputs.artifact }}
+          path: ${{ steps.build.outputs.output }}/
           if-no-files-found: error
           retention-days: 14

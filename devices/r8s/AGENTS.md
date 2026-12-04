@@ -94,3 +94,8 @@ and r8s does not inherit it.
   fails if prism is missing or the new slot kernel cannot be staged and
   verified. The system image cache includes the embedded boot_slot.img and
   loader.img. Loader sources, hardware boot and rollback still need validation.
+- 2026-12-03 — GitHub Actions run 47236144237 compiled the Android kernel
+  for r8s, verified KernelSU and SuSFS in the config, and checked Image, DTB
+  and DTBO against SHA256SUMS. The workflow can also build the loader kernel
+  separately and verify its kexec configuration. Creating the loader boot
+  image still uses the external ShitBootloader userspace and build script.
