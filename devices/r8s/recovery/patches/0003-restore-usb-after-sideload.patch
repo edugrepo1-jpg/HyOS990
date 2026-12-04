@@ -1,0 +1,59 @@
+Subject: [PATCH] recovery: restore adb after OpenRecoveryScript sideload
+
+Reuse the sideload handler for installation and process cleanup, as the GUI
+does. Restore the previous MTP state after sideload.
+
+--- a/openrecoveryscript.cpp
++++ b/openrecoveryscript.cpp
+@@ -410,42 +410,21 @@
+ 				DataManager::SetValue("tw_action_text2", gui_parse_text("{@sideload}"));
+ 				install_cmd = -1;
+ 
+-				int wipe_cache = 0;
+-				string result;
+-				// pid_t sideload_child_pid;
+-
+ 				gui_msg("start_sideload=Starting ADB sideload feature...");
+-
+-				// ret_val = apply_from_adb("/", &sideload_child_pid);
++				const bool mtp_was_enabled = TWFunc::Toggle_MTP(false);
++
++				// The sideload handler installs the package and owns the minadbd process.
+ 				Device::BuiltinAction reboot_action = Device::REBOOT_BOOTLOADER;
+ 				ret_val = twrp_sideload("/", &reboot_action);
+ 				if (ret_val != 0) {
+ 					if (ret_val == -2)
+ 						gui_err("need_new_adb=You need adb 1.0.32 or newer to sideload to this device.");
+-					ret_val = 1; // failure
+-				} else if (TWinstall_zip(FUSE_SIDELOAD_HOST_PATHNAME, &wipe_cache) == 0) {
+-					if (wipe_cache)
+-						PartitionManager.Wipe_By_Path("/cache");
+-				} else {
+-					ret_val = 1; // failure
+-				}
+-				PartitionManager.Unlock_Block_Partitions();
+-				PartitionManager.Update_System_Details();
+-				sideload = 1; // Causes device to go to the home screen afterwards
+-
+-				pid_t sideload_child_pid = GetMiniAdbdPid();
+-				if (sideload_child_pid != 0) {
+-					LOGINFO("Signaling child sideload process to exit.\n");
+-					struct stat st;
+-					// Calling stat() on this magic filename signals the minadbd
+-					// subprocess to shut down.
+-					stat(FUSE_SIDELOAD_HOST_EXIT_PATHNAME, &st);
+-					int status;
+-					LOGINFO("Waiting for child sideload process to exit.\n");
+-					waitpid(sideload_child_pid, &status, 0);
+-				}
+-
+-				property_set("ctl.start", "adbd");
++					ret_val = 1;
++				}
++				sideload = 1;
++
++				TWFunc::Fox_Property_Set("ctl.start", "adbd");
++				TWFunc::Toggle_MTP(mtp_was_enabled);
+ 				gui_msg("done=Done.");
+ 			} else if (strcmp(command, "fixperms") == 0 || strcmp(command, "fixpermissions") == 0 || strcmp(command, "fixcontexts") == 0) {
+ 				ret_val = PartitionManager.Fix_Contexts();

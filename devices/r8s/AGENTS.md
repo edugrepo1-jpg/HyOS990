@@ -39,6 +39,31 @@ and r8s does not inherit it.
 
 ## Record
 
+- 2026-12-04 — Added the SM-G780F OrangeFox 12.1 build under
+  `devices/r8s/recovery/`. It uses the compiled r8s GM kernel and matching
+  DTB/DTBO, a 2048-byte boot image page size, and a recovery partition size
+  checked on the device. The recovery uses the r8s LineageOS FBE v2 flags
+  and TEEGRIS components, including the ICCC TA and the r8s HIDL Gatekeeper.
+  It inherits the USB and MTP fixes and handles unsuffixed and HyOS990 slot-a
+  logical names with a bounded wait. Hardware testing found the automatic
+  brightness range was wrong for the panel and Gatekeeper did not start
+  automatically during the vendor probe. The device tree uses the verified
+  486-unit panel limit and starts Gatekeeper after tzts and the OrangeFox
+  vendor probe are ready. The r8s patches also clamp saved brightness
+  values, align OpenRecoveryScript sideload cleanup with the GUI and
+  preserve recovery's SIGPIPE policy through ADB mode changes.
+  The build isolates OrangeFox's temporary files under its output directory
+  on shared servers. On-device checks confirmed read-only EROFS mounts,
+  a recovery backup matching the partition, rejection of a wrong-model
+  test ZIP, and EXT4 and F2FS scratch formatting with casefold and project
+  quota on F2FS. The installed build
+  `797c5dfbf9651c1619d21caef3fa362f18ed5641d4333ab34cc01e57f683a89e`
+  restored ADB and MTP after a test sideload without restarting the recovery
+  process. Keymaster and Gatekeeper both started automatically, and TEEGRIS
+  loaded the Gatekeeper TA. PIN-protected storage still needs a cold-boot
+  test after HyOS990 is installed and encrypted.
+  See `recovery/README.md` for sources and tests.
+
 - 2026-12-03 — Started the r8s device layer and a local evaluation tree at
   `out/kernel/lineage-r8s`. Applied HyOS kernel patches 0001–0024, including the
   Virtual A/B selector, KernelSU-Next Legacy at `e5f5ec998de8`, kexec and its

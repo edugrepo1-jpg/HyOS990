@@ -1,0 +1,19 @@
+Subject: [PATCH] recovery: clamp brightness to the r8s panel limit
+
+Persisted values from another recovery can exceed the r8s panel range.
+Clamp the value before writing to the backlight device.
+
+--- a/twrp-functions.cpp
++++ b/twrp-functions.cpp
+@@ -2078,6 +2078,11 @@ int TWFunc::Set_Brightness(std::string brightness_value)
+ 
+   if (DataManager::GetIntValue("tw_has_brightnesss_file"))
+     {
++      const int limit = DataManager::GetIntValue("tw_brightness_max");
++      if (limit > 0) {
++        const int level = std::max(0, std::min(limit, atoi(brightness_value.c_str())));
++        brightness_value = std::to_string(level);
++      }
+       LOGINFO("TWFunc::Set_Brightness: Setting brightness control to %s\n",
+ 	      brightness_value.c_str());
+       result =

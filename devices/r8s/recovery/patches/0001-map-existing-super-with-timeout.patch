@@ -1,0 +1,71 @@
+Subject: [PATCH] recovery: tolerate the previous r8s super layout
+
+Apply after the HyOS990 OrangeFox logical partition mapping patch. The r8s
+uses a dedicated recovery and can still hold an unsuffixed super layout
+before installation. Missing mappers must not lock up recovery startup.
+
+--- a/partitionmanager.cpp
++++ b/partitionmanager.cpp
+@@ -4650,7 +4650,6 @@
+ }
+ 
+ bool TWPartitionManager::Prepare_Super_Volume(TWPartition* twrpPart) {
+-    Fstab fstab;
+ 	std::string bare_partition_name = Get_Bare_Partition_Name(twrpPart->Get_Mount_Point());
+ 
+ 	Super_Partition_List.push_back(bare_partition_name);
+@@ -4671,15 +4670,30 @@
+         .fs_mgr_flags.logical = twrpPart->Is_Super,
+     };
+ 
+-    fstab.emplace_back(fstabEntry);
+-    if (!fs_mgr_update_logical_partition(&fstabEntry)) {
++    bool mapped = fs_mgr_update_logical_partition(&fstabEntry);
++#ifndef AB_OTA_UPDATER
++    if (!mapped && blk_device_partition == bare_partition_name + "_a") {
++        // The r8s may still contain the previous ROM, with unsuffixed partitions.
++        fstabEntry.blk_device = bare_partition_name;
++        mapped = fs_mgr_update_logical_partition(&fstabEntry);
++        if (mapped)
++            Hyos_Super_Names[twrpPart->Get_Mount_Point()] = bare_partition_name;
++    }
++#endif
++    if (!mapped) {
+         LOGINFO("unable to update logical partition: %s\n", twrpPart->Get_Mount_Point().c_str());
+         return false;
+     }
+ 
+-	while (access(fstabEntry.blk_device.c_str(), F_OK) != 0) {
+-		usleep(100);
+-	}
++    for (int attempt = 0; attempt < 50; ++attempt) {
++        if (access(fstabEntry.blk_device.c_str(), F_OK) == 0)
++            break;
++        usleep(20000);
++    }
++    if (access(fstabEntry.blk_device.c_str(), F_OK) != 0) {
++        LOGERR("Timed out waiting for logical partition: %s\n", fstabEntry.blk_device.c_str());
++        return false;
++    }
+ 
+ 	twrpPart->Set_Block_Device(fstabEntry.blk_device);
+ 	twrpPart->Update_Size(true);
+@@ -4696,14 +4710,16 @@
+ 	bool status = true;
+ 	std::vector<TWPartition*>::iterator iter;
+ 
+-	for (iter = Partitions.begin(); iter != Partitions.end(); iter++) {
++	for (iter = Partitions.begin(); iter != Partitions.end();) {
+ 		if ((*iter)->Is_Super) {
+ 			if (!Prepare_Super_Volume(*iter)) {
+ 				status = false;
+-				Partitions.erase(iter--);
++				iter = Partitions.erase(iter);
++				continue;
+ 			}
+ 			PartitionManager.Output_Partition(*iter);
+ 		}
++		++iter;
+ 	}
+ 	Update_System_Details();
+ 	return status;

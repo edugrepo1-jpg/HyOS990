@@ -1,0 +1,24 @@
+Subject: [PATCH] recovery: preserve SIGPIPE handling through sideload
+
+The recovery process ignores SIGPIPE so closing the ORS client during a USB
+mode change cannot terminate the GUI. Keep that policy when minadbd exits.
+
+--- a/twrpinstall/adb_install.cpp
++++ b/twrpinstall/adb_install.cpp
+@@ -282,7 +282,7 @@
+ static void CreateMinadbdServiceAndExecuteCommands(
+     const std::map<MinadbdCommand, CommandFunction>& command_map,
+     bool rescue_mode __unused, std::string install_file __unused) {
+-  signal(SIGPIPE, SIG_IGN);
++  // Recovery ignores SIGPIPE at startup. The ORS pipe may close during a USB switch.
+ 
+   android::base::unique_fd recovery_socket;
+   android::base::unique_fd minadbd_socket;
+@@ -336,7 +336,6 @@
+     }
+   }
+ 
+-  signal(SIGPIPE, SIG_DFL);
+ }
+ 
+   int twrp_sideload(const char* install_file, Device::BuiltinAction* reboot_action) {
