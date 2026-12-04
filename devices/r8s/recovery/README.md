@@ -29,10 +29,17 @@ deploying, verify the boot header, AVB footer, r8s kernel and DT images, and the
 TEEGRIS binaries in the ramdisk. Save a confirmed backup of the active recovery
 before replacing it.
 
+The build can reuse this output tree when a patch is appended to the recorded
+patch series. Editing an already applied patch requires a fresh source tree.
+
 ## Device checks
 
 - Verify display, brightness, touch and repeat recovery boot on the SM-G780F.
 - Verify that adb and MTP can copy a file and that adb sideload opens.
+- After unlocking encrypted data with the Android PIN, open and cancel
+  Sideload twice. Verify a normal ORS command still works after each cancel.
+  Check that a request rejected while a recovery operation is active does
+  not block the next request or the touch interface.
 - Verify recovery can find the previous unsuffixed layout and the HyOS990
   `*_a` layout. Check that `ro.boot.slot_suffix` is empty before entering sideload.
 - After HyOS990 boots with a configured PIN, verify metadata encryption and

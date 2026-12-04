@@ -1,0 +1,231 @@
+Subject: [PATCH] recovery: open Sideload without a recursive recovery command
+
+Read the adbd service state directly when opening the Sideload page.
+Keep ORS pipes stable during requests and release inherited descriptors
+in the MTP child so command completion can reach the client.
+
+--- a/gui/theme/portrait_hdpi/pages/advanced.xml
++++ b/gui/theme/portrait_hdpi/pages/advanced.xml
+@@ -24,8 +24,7 @@
+ 				</listitem>
+ 				<listitem name="{@adb_sideload_btn}">
+ 					<icon res="devices"/>
+-					<action function="set">fox_adb=0</action>
+-					<action function="ftls">ps -eo 'comm' | grep adbd &amp;&amp; twrp xset fox_adb=1</action>
++					<action function="set">fox_adb=property.init.svc.adbd</action>
+ 					<action function="page">sideload</action>
+ 				</listitem>
+ 				<listitem name="{@reboot_btn}">
+@@ -832,48 +831,48 @@
+ 		<page name="sideload">
+ 			<!-- Enabled -->
+ 			<image>
+-				<condition var1="fox_adb" var2="1"/>
++				<condition var1="fox_adb" var2="running"/>
+ 				<placement x="40" y="%ab_h%"/>
+ 				<image resource="main_switch_card_active" />
+ 			</image>
+ 
+ 			<image style="switch_on">
+-				<condition var1="fox_adb" var2="1"/>
++				<condition var1="fox_adb" var2="running"/>
+ 				<placement x="%main_switch_icon_x%" y="%ab2_y%" placement="4"/>
+ 			</image>
+ 
+ 			<text style="text_ab_switch_on">
+-				<condition var1="fox_adb" var2="1"/>
++				<condition var1="fox_adb" var2="running"/>
+ 				<placement x="%switch_text_x%" y="%ab_bc2_y%"/>
+ 				<text>ADB</text>
+ 			</text>
+ 
+ 			<button style="bs_btn">
+-				<condition var1="fox_adb" var2="1"/>
++				<condition var1="fox_adb" var2="running"/>
+ 				<placement x="0" y="%ab_h%" w="%screen_w%" h="%ab_btn_h%"/>
+ 				<action function="adb">disable</action>
+ 			</button>
+ 
+ 			<!-- Disabled -->
+ 			<image>
+-				<condition var1="fox_adb" op="!=" var2="1"/>
++				<condition var1="fox_adb" op="!=" var2="running"/>
+ 				<placement x="40" y="%ab_h%"/>
+ 				<image resource="main_switch_card_not_active" />
+ 			</image>
+ 
+ 			<image style="switch_off">
+-				<condition var1="fox_adb" op="!=" var2="1"/>
++				<condition var1="fox_adb" op="!=" var2="running"/>
+ 				<placement x="%main_switch_icon_x%" y="%ab2_y%" placement="4"/>
+ 			</image>
+ 
+ 			<text style="text_ab_switch_off">
+-				<condition var1="fox_adb" op="!=" var2="1"/>
++				<condition var1="fox_adb" op="!=" var2="running"/>
+ 				<placement x="%gl_text_x%" y="%ab_bc2_y%"/>
+ 				<text>ADB</text>
+ 			</text>
+ 
+ 			<button style="bs_btn">
+-				<condition var1="fox_adb" op="!=" var2="1"/>
++				<condition var1="fox_adb" op="!=" var2="running"/>
+ 				<placement x="0" y="%ab_h%" w="%screen_w%" h="%ab_btn_h%"/>
+ 				<action function="adb">enable</action>
+ 			</button>
+--- a/gui/action.cpp
++++ b/gui/action.cpp
+@@ -2737,13 +2737,13 @@
+       {
+         property_set("ctl.start", "adbd");
+         property_set("orangefox.adb.status", "1");
+-        DataManager::SetValue("fox_adb", "1");
++        DataManager::SetValue("fox_adb", "running");
+       }
+       if (arg == "disable")
+       {
+         property_set("ctl.stop", "adbd");
+         property_set("orangefox.adb.status", "0");
+-        DataManager::SetValue("fox_adb", "0");
++        DataManager::SetValue("fox_adb", "stopped");
+       }
+     }
+   operation_end(0);
+--- a/gui/gui.cpp
++++ b/gui/gui.cpp
+@@ -588,7 +588,7 @@
+ 		return;
+ 	}
+ 
+-	ors_read_fd = open(ORS_INPUT_FILE, O_RDONLY | O_NONBLOCK);
++	ors_read_fd = open(ORS_INPUT_FILE, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+ 	if (ors_read_fd < 0) {
+ 		LOGINFO("Unable to open %s\n", ORS_INPUT_FILE);
+ 		unlink(ORS_INPUT_FILE);
+@@ -597,20 +597,22 @@
+ 	set_select_fd();
+ }
+ 
++// MTP forks a long-lived process without exec, so CLOEXEC alone cannot
++// prevent it from keeping the response pipe open past command completion.
++extern "C" void gui_close_ors_fds_in_child()
++{
++	if (ors_read_fd >= 0)
++		close(ors_read_fd);
++	if (orsout)
++		close(fileno(orsout));
++}
++
+ // callback called after a CLI command was executed
+ static void ors_command_done()
+ {
+ 	gui_set_FILE(NULL);
+ 	fclose(orsout);
+ 	orsout = NULL;
+-
+-	if (DataManager::GetIntValue("tw_page_done") == 0) {
+-		// The select function will return ready to read and the
+-		// read function will return errno 19 no such device unless
+-		// we set everything up all over again.
+-		close(ors_read_fd);
+-		setup_ors_command();
+-	}
+ }
+ 
+ static void ors_command_read()
+@@ -637,8 +639,6 @@
+ 			if (response_fd >= 0)
+ 				close(response_fd);
+ 			LOGINFO("No response reader for ORS command\n");
+-			close(ors_read_fd);
+-			setup_ors_command();
+ 			return;
+ 		}
+ 		if (DataManager::GetIntValue("tw_busy") != 0 ||
+@@ -670,7 +670,7 @@
+ 			} else {
+ 				// mirror output messages
+ 				gui_set_FILE(orsout);
+-				// close orsout and restart listener after command is done
++				// close the response after the command finishes
+ 				OpenRecoveryScript::Call_After_CLI_Command(ors_command_done);
+ 				// run the command in a threaded action...
+ 				DataManager::SetValue("tw_action", "twcmd");
+--- a/gui/gui.h
++++ b/gui/gui.h
+@@ -29,6 +29,7 @@
+ void gui_print(const char *fmt, ...);
+ void gui_print_color(const char *color, const char *fmt, ...);
+ void gui_set_FILE(FILE* f);
++void gui_close_ors_fds_in_child();
+ 
+ void set_scale_values(float w, float h);
+ int scale_theme_x(int initial_x);
+--- a/mtp/ffs/twrpMtp.hpp
++++ b/mtp/ffs/twrpMtp.hpp
+@@ -36,7 +36,7 @@
+ 	public:
+ 		twrpMtp(int debug_enabled = 0);
+ 		pthread_t threadserver(void);
+-		pid_t forkserver(int mtppipe[2]);
++		pid_t forkserver(int mtppipe[2], void (*close_child_fds)());
+ 		void addStorage(std::string display, std::string path, int mtpid, uint64_t maxFileSize);
+ 	private:
+ 		int start(void);
+--- a/mtp/ffs/twrpMtp.cpp
++++ b/mtp/ffs/twrpMtp.cpp
+@@ -93,7 +93,7 @@
+ 	return thread;
+ }
+ 
+-pid_t twrpMtp::forkserver(int mtppipe[2]) {
++pid_t twrpMtp::forkserver(int mtppipe[2], void (*close_child_fds)()) {
+ 	pid_t pid;
+ 	if ((pid = fork()) == -1) {
+ 		MTPE("MTP fork failed.\n");
+@@ -101,6 +101,7 @@
+ 	}
+ 	if (pid == 0) {
+ 		// Child process
++		close_child_fds();
+ 		close(mtppipe[1]); // Child closes write side
+ 		mtp_read_pipe = mtppipe[0];
+ 		start();
+--- a/partitionmanager.cpp
++++ b/partitionmanager.cpp
+@@ -3124,7 +3124,7 @@
+ 	 * twrp set tw_mtp_debug 1
+ 	 */
+ 	twrpMtp *mtp = new twrpMtp(DataManager::GetIntValue("tw_mtp_debug"));
+-	mtppid = mtp->forkserver(mtppipe);
++	mtppid = mtp->forkserver(mtppipe, gui_close_ors_fds_in_child);
+ 	if (mtppid) {
+ 		close(mtppipe[0]); // Host closes read side
+ 		mtp_write_fd = mtppipe[1];
+--- a/orscmd/orscmd.cpp
++++ b/orscmd/orscmd.cpp
+@@ -186,8 +186,15 @@
+ 
+ 	struct pollfd response = {read_fd, POLLIN, 0};
+ 	int status = 0;
++	int response_timeout_ms = 8000;
+ 	for (;;) {
+-		if (poll(&response, 1, -1) < 0) {
++		const int ready = poll(&response, 1, response_timeout_ms);
++		if (ready == 0) {
++			fprintf(stderr, "OrangeFox did not acknowledge the command.\n");
++			status = 1;
++			break;
++		}
++		if (ready < 0) {
+ 			if (errno == EINTR)
+ 				continue;
+ 			status = 1;
+@@ -202,6 +209,7 @@
+ 			status = 1;
+ 			break;
+ 		}
++		response_timeout_ms = -1;
+ 		fwrite(result, 1, length, stdout);
+ 		fflush(stdout);
+ 	}

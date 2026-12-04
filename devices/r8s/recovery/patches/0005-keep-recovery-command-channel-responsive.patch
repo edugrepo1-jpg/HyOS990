@@ -1,0 +1,240 @@
+Subject: [PATCH] recovery: keep the ADB command channel responsive
+
+Rearm the command FIFO after rejecting a busy request, pair replies without
+blocking the GUI when a client disappears, and reap only the MTP child.
+
+--- a/gui/gui.cpp
++++ b/gui/gui.cpp
+@@ -614,29 +614,39 @@
+ }
+ 
+ static void ors_command_read()
+ {
+-	char command[1024];
+-	int read_ret = read(ors_read_fd, &command, sizeof(command));
++	char command[1025];
++	const ssize_t read_ret = read(ors_read_fd, command, sizeof(command) - 1);
+ 
+ 	if (read_ret > 0) {
+-		command[1022] = '\n';
+-		command[1023] = '\0';
+-		LOGINFO("Command '%s' received\n", command);
+-		orsout = fopen(ORS_OUTPUT_FILE, "w");
++		command[read_ret] = '\0';
++		const bool decrypt = strncmp(command, "decrypt ", 8) == 0;
++		LOGINFO("Command '%s' received\n", decrypt ? "decrypt" : command);
++		// Older clients open their output pipe after writing. Give them a
++		// brief chance to connect without blocking the GUI on a lost client.
++		int response_fd = -1;
++		for (int retry = 0; retry < 20; ++retry) {
++			response_fd = open(ORS_OUTPUT_FILE, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
++			if (response_fd >= 0 || errno != ENXIO)
++				break;
++			usleep(5000);
++		}
++		if (response_fd >= 0)
++			orsout = fdopen(response_fd, "w");
+ 		if (!orsout) {
++			if (response_fd >= 0)
++				close(response_fd);
++			LOGINFO("No response reader for ORS command\n");
+ 			close(ors_read_fd);
+-			ors_read_fd = -1;
+-			set_select_fd();
+-			LOGINFO("Unable to fopen %s\n", ORS_OUTPUT_FILE);
+-			unlink(ORS_INPUT_FILE);
+-			unlink(ORS_OUTPUT_FILE);
++			setup_ors_command();
+ 			return;
+ 		}
+-		if (DataManager::GetIntValue("tw_busy") != 0) {
++		if (DataManager::GetIntValue("tw_busy") != 0 ||
++		    DataManager::GetIntValue("tw_action_thread_running") != 0) {
+ 			fputs("Failed, operation in progress\n", orsout);
+ 			LOGINFO("Command cannot be performed, operation in progress.\n");
+-			fclose(orsout);
++			ors_command_done();
+ 		} else {
+ 			if (strlen(command) == 11 && strncmp(command, "dumpstrings", 11) == 0) {
+ 				gui_set_FILE(orsout);
+ 				PageManager::GetResources()->DumpStrings();
+--- a/gui/action.cpp
++++ b/gui/action.cpp
+@@ -164,11 +164,18 @@
+   else
+     {
+       m_thread_running = true;
+       DataManager::SetValue("tw_action_thread_running", "1");
++      ThreadData *d = new ThreadData(this, act);
++      const int error = pthread_create(&m_thread, NULL, &ActionThread_work_wrapper, d);
++      if (error != 0)
++        {
++          delete d;
++          m_thread_running = false;
++          DataManager::SetValue("tw_action_thread_running", "0");
++          LOGERR("Unable to start recovery action thread: %s\n", strerror(error));
++        }
+       pthread_mutex_unlock(&m_act_lock);
+-      ThreadData *d = new ThreadData(this, act);
+-      pthread_create(&m_thread, NULL, &ActionThread_work_wrapper, d);
+     }
+ }
+ 
+ void ActionThread::run(void *data)
+--- a/partitionmanager.cpp
++++ b/partitionmanager.cpp
+@@ -3176,17 +3176,18 @@
+ 		TWFunc::write_to_file("/config/usb_gadget/g1/idProduct", productstr);
+ 		usleep(2000);
+ 	}
+ #ifdef TW_HAS_MTP
+-	if (mtppid) {
++	if (mtppid > 0) {
+ 		LOGINFO("Disabling MTP\n");
+-		int status;
+-		kill(mtppid, SIGKILL);
++		const pid_t mtp_child = mtppid;
+ 		mtppid = 0;
+-		// We don't care about the exit value, but this prevents a zombie process
+-		waitpid(mtppid, &status, 0);
+ 		close(mtp_write_fd);
+ 		mtp_write_fd = -1;
++		if (kill(mtp_child, SIGKILL) == 0 || errno == ESRCH) {
++			while (waitpid(mtp_child, nullptr, 0) < 0 && errno == EINTR) {
++			}
++		}
+ 	}
+ #endif
+ 	property_set("sys.usb.config", "adb");
+ #ifdef TW_HAS_MTP
+--- a/orscmd/orscmd.cpp
++++ b/orscmd/orscmd.cpp
+@@ -24,8 +24,11 @@
+ #include <string.h>
+ #include <fcntl.h>
+ #include <errno.h>
+ #include <inttypes.h>
++#include <poll.h>
++#include <signal.h>
++#include <sys/file.h>
+ 
+ // for setcap and getcap
+ #include <sys/capability.h>
+ #include <sys/xattr.h>
+@@ -104,9 +107,9 @@
+ }
+ 
+ int main(int argc, char **argv) {
+ 	int read_fd, write_fd, index;
+-	char command[1024], result[512];
++	char command[1024] = {}, result[512];
+ 
+ 	if (argc < 2 || strcmp(argv[1], "help") == 0 || strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "?") == 0 || strcmp(argv[1], "-h") == 0) {
+ 		print_usage();
+ 		return 0;
+@@ -134,37 +137,75 @@
+ 		}
+ 		return do_getcap(argv[2]);
+ 	}
+ 
+-	sprintf(command, "%s", argv[1]);
+-	for (index = 2; index < argc; index++) {
+-		sprintf(command, "%s %s", command, argv[index]);
+-	}
+-
+-	write_fd = open(ORS_INPUT_FILE, O_WRONLY);
++	size_t used = 0;
++	for (index = 1; index < argc; index++) {
++		const int length = snprintf(command + used, sizeof(command) - used,
++		                            "%s%s", index > 1 ? " " : "", argv[index]);
++		if (length < 0 || static_cast<size_t>(length) >= sizeof(command) - used) {
++			fprintf(stderr, "Recovery command is too long.\n");
++			return 1;
++		}
++		used += length;
++	}
++
++	// The response FIFO has one stream, so simultaneous clients cannot
++	// safely receive separate responses.
++	const int lock_fd = open("/tmp/orangefox-ors.lock", O_CREAT | O_CLOEXEC | O_RDWR, 0600);
++	if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
++		fprintf(stderr, "Another recovery command is active or the command lock is unavailable.\n");
++		return 1;
++	}
++
++	// Open the response side before publishing the request. The recovery
++	// must be able to drop a request if ADB disconnects during negotiation.
++	read_fd = -1;
++	write_fd = -1;
++	for (int retry = 0; retry < 50; ++retry) {
++		read_fd = open(ORS_OUTPUT_FILE, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++		if (read_fd >= 0) {
++			write_fd = open(ORS_INPUT_FILE, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
++			if (write_fd >= 0)
++				break;
++			close(read_fd);
++			read_fd = -1;
++		}
++		usleep(100000);
++	}
+ 	if (write_fd < 0) {
+-		printf("OrangeFox does not appear to be running. Waiting for OrangeFox to start . . .\n");
+-		printf("Press CTRL + C to quit.\n");
+-		while (write_fd < 0)
+-			write_fd = open(ORS_INPUT_FILE, O_WRONLY);
+-	}
+-	if (write(write_fd, command, sizeof(command)) != sizeof(command)) {
+-		printf("Error sending command.\n");
+-		close(write_fd);
+-		return -1;
+-	}
+-	read_fd = open(ORS_OUTPUT_FILE, O_RDONLY);
+-	if (read_fd < 0) {
+-		printf("Unable to open %s for read.\n", ORS_OUTPUT_FILE);
+-		return -1;
+-	}
+-	memset(&result, 0, sizeof(result));
+-	while (read(read_fd, &result, sizeof(result)) > 0) {
+-		result[510] = '\n';
+-		result[511] = '\0';
+-		printf("%s", result);
+-		memset(&result, 0, sizeof(result));
+-	}
++		fprintf(stderr, "OrangeFox command channel is unavailable.\n");
++		return 1;
++	}
++	signal(SIGPIPE, SIG_IGN);
++	const ssize_t sent = write(write_fd, command, sizeof(command));
+ 	close(write_fd);
++	if (sent != sizeof(command)) {
++		fprintf(stderr, "Error sending command.\n");
++		return 1;
++	}
++
++	struct pollfd response = {read_fd, POLLIN, 0};
++	int status = 0;
++	for (;;) {
++		if (poll(&response, 1, -1) < 0) {
++			if (errno == EINTR)
++				continue;
++			status = 1;
++			break;
++		}
++		const ssize_t length = read(read_fd, result, sizeof(result));
++		if (length == 0)
++			break;
++		if (length < 0) {
++			if (errno == EINTR || errno == EAGAIN)
++				continue;
++			status = 1;
++			break;
++		}
++		fwrite(result, 1, length, stdout);
++		fflush(stdout);
++	}
+ 	close(read_fd);
+-	return 0;
+-}
++	close(lock_fd);
++	return status;
++}

@@ -233,3 +233,34 @@ and r8s does not inherit it.
   Android exposed all three interfaces, started the original LineageOS
   supplicant and found 17 networks on the SM-G780F. Android confirmed
   association and marked the Wi-Fi network as validated for internet.
+- 2026-12-04 — Recovery reproduced a busy ORS response followed by an
+  ADB client waiting indefinitely and Sideload taps being rejected. The
+  recovery was still on after unlocking FBE. The updater from the
+  verified ZIP installed the system image directly as a workaround.
+  The recovery change resets the reply stream after a busy response,
+  opens the response without blocking on a disconnected client, and
+  waits for the exact MTP child when switching USB modes. It also clears
+  the action state when thread creation fails. A host FIFO test passed
+  the busy reply, next command and oversized input checks.
+- 2026-12-04 — Tapping ADB Sideload from Advanced still blocked in the
+  recovery action thread. The menu synchronously ran `twrp xset` against
+  the ORS channel while the original action was active. The MTP child
+  also inherited an open ORS response descriptor during the USB restart.
+  The menu now reads `init.svc.adbd` directly, and MTP closes the inherited
+  command descriptors before starting. The first incremental image kept
+  an obsolete MTP library. With the matching library mounted in recovery,
+  the user opened Sideload after PIN unlock and the r8s installed the
+  Goodix vendor test ZIP from the UI. The vendor partition digest matched.
+  The build stages the matching library before packing the recovery.
+- 2026-12-04 — Compared all 25 upstream kernel patches at `dc43ae0`.
+  The r8s carries the first 24 byte for byte, including the boot fallback,
+  OIS fix and AF_VSOCK. The remaining patch is specific to the Y79A
+  touchscreen. The compiled r8s config enables Zinitix ZT7650 and STM
+  FTS5CU56A and leaves Y79A disabled.
+- 2026-12-04 — The Goodix HAL built against the r8s vendor and booted
+  with the Xiaomi extension registered. Enrollment reached the native
+  acquired code 10001 and received no pointer events. Android loaded
+  `/product/etc/device_features/nezha.xml` through `FeatureParser` and
+  advertised optical sensor 0. WindowManager showed `gxzw_touch` above
+  the active `UdfpsControllerOverlay`. The Xiaomi window received the
+  repeated down and up events and its touch handler consumed them.

@@ -17,19 +17,30 @@ cmp -s -- "$hyos/out/kernel/out-lineage/r8s/SHA256SUMS" "$tree/prebuilt/r8s/SHA2
 (cd "$tree/recovery/root/vendor" && sha256sum --quiet -c TEE-SHA256SUMS)
 
 changes=("$fox"/patches/bootable_recovery/*.patch "$hyos"/devices/r8s/recovery/patches/*.patch)
-patch_hash=$(sha256sum -- "${changes[@]}" | cut -d ' ' -f1 | sha256sum | cut -d ' ' -f1)
+patch_hash() {
+    sha256sum -- "$@" | cut -d ' ' -f1 | sha256sum | cut -d ' ' -f1
+}
+current_hash=$(patch_hash "${changes[@]}")
 stamp="$platform/.hyos-r8s-recovery-patches"
+applied=0
 if [[ -f $stamp ]]; then
-    [[ $(cat "$stamp") == "$patch_hash" ]] || { echo 'Recovery patches changed; use a fresh source tree.' >&2; exit 1; }
-else
-    for change in "${changes[@]}"; do
-        if patch --dry-run --reverse --force -s -p1 -d "$platform/bootable/recovery" < "$change" >/dev/null; then
-            continue
+    previous_hash=$(cat "$stamp")
+    for (( count=${#changes[@]}; count > 0; count-- )); do
+        if [[ $(patch_hash "${changes[@]:0:count}") == "$previous_hash" ]]; then
+            applied=$count
+            break
         fi
-        patch --forward -p1 -d "$platform/bootable/recovery" < "$change"
     done
-    printf '%s\n' "$patch_hash" > "$stamp"
+    (( applied > 0 )) || { echo 'An applied recovery patch changed. Use a fresh source tree.' >&2; exit 1; }
 fi
+for change in "${changes[@]:applied}"; do
+    if patch --dry-run --reverse --force -s -p1 -d "$platform/bootable/recovery" < "$change" >/dev/null; then
+        continue
+    fi
+    patch --forward -p1 -d "$platform/bootable/recovery" < "$change"
+done
+printf '%s\n' "$current_hash" > "$stamp.tmp"
+mv -- "$stamp.tmp" "$stamp"
 
 # Keep OrangeFox's boot tool backup and installer manifest in this build's
 # output tree on shared builders.
@@ -54,10 +65,24 @@ set +eu
 source build/envsetup.sh
 declare -F lunch >/dev/null && declare -F mka >/dev/null || exit 1
 lunch twrp_r8s-eng || exit 1
-mka -j"$jobs" adbd recoveryimage || exit 1
+mka -j"$jobs" adbd libtwrpmtp-ffs || exit 1
 set -eu
 
-image="$platform/out/target/product/r8s/recovery.img"
+product_out="$platform/out/target/product/r8s"
+# The incremental image rule can keep the previous ramdisk's MTP library even
+# after rebuilding the shared module. Stage its matching copy before packing.
+mtp_library="$product_out/system/lib64/libtwrpmtp-ffs.so"
+ramdisk_mtp="$product_out/recovery/root/system/lib64/libtwrpmtp-ffs.so"
+if ! cmp -s -- "$mtp_library" "$ramdisk_mtp"; then
+    install -D -m 0644 -- "$mtp_library" "$ramdisk_mtp"
+    rm -f -- "$product_out/obj/PACKAGING/recovery_intermediates/ramdisk_files-timestamp"
+fi
+set +eu
+mka -j"$jobs" recoveryimage || exit 1
+set -eu
+cmp -- "$mtp_library" "$ramdisk_mtp"
+
+image="$product_out/recovery.img"
 [[ $(stat -c %s "$image") == 69009408 ]]
 printf 'OrangeFox SM-G780F\n'
 sha256sum -- "$image"
