@@ -18,7 +18,7 @@
 # libsnapshot ("Using legacy Virtual A/B (dm-snapshot)", "Cannot create update snapshots").
 #
 # Incremental (--base DIR, 29/11/2026): DIR holds the images of the published build the delta starts
-# from (out/ota/base/<version>/, saved by scripts/ota_publish.sh upload) and base.txt with its
+# from (out/ota/base/<device>/<version>/, saved by scripts/ota_publish.sh upload) and base.txt with its
 # version= and timestamp=. The delta covers the partitions whose base image exists, except
 # HYOS_OTA_DELTA_FULL (default system_dlkm: ext4, the device rewrites a few metadata bytes, so its
 # source hash never matches), which go full inside the same payload (payload_packer patch 0002).
@@ -100,8 +100,9 @@ total=$(raw_images "$images" "$work/target")
 # max_timestamp with the running ro.build.date.utc (older = downgrade, refused unless allowed)
 # and the SPL with ro.build.version.security_patch (older = SPL downgrade, needs a data wipe).
 port_fs="$HYOS_OUT_DIR/port/$device$suffix/fs"
-max_ts=$(cat -- "$port_fs"/*/build.prop "$port_fs"/*/etc/build.prop "$port_fs"/system/system/build.prop 2>/dev/null \
-    | sed -n 's/^ro\.build\.date\.utc=\([0-9]*\)$/\1/p' | sort -n | tail -1)
+max_ts=$(for prop in "$port_fs"/*/build.prop "$port_fs"/*/etc/build.prop "$port_fs"/system/system/build.prop; do
+    if [[ -f $prop ]]; then cat -- "$prop" || exit 1; fi
+done | sed -n 's/^ro\.build\.date\.utc=\([0-9]*\)$/\1/p' | sort -n | tail -1)
 spl=$(sed -n 's/^ro\.build\.version\.security_patch=//p' "$port_fs/system/system/build.prop" 2>/dev/null | tail -1)
 [[ $max_ts =~ ^[0-9]+$ ]] || { echo "Error: ro.build.date.utc not found under $port_fs." >&2; exit 1; }
 [[ $spl =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "Error: ro.build.version.security_patch not found under $port_fs." >&2; exit 1; }
@@ -112,14 +113,25 @@ info_device=$(sed -n 's/^device=//p' "$info")
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $ts =~ ^[0-9]+$ && $info_device == "$device" ]] || \
     { echo "Error: unexpected $info for $device." >&2; exit 1; }
 # The images must be the ones of this port (same build stamp inside system.img).
-img_ts=$(dump.erofs --cat --path=/system/etc/hyos_build_info.txt "$images/system.img" 2>/dev/null | sed -n 's/^timestamp=//p')
-[[ -z $img_ts || $img_ts == "$ts" ]] || { echo "Error: $images/system.img ($img_ts) is not the build of $port_fs ($ts)." >&2; exit 1; }
+img_info=$(dump.erofs --cat --path=/system/etc/hyos_build_info.txt "$work/target/system.img") || \
+    { echo "Error: could not read build information from $images/system.img." >&2; exit 1; }
+[[ $(sed -n 's/^device=//p' <<< "$img_info") == "$device" &&
+   $(sed -n 's/^version=//p' <<< "$img_info") == "$version" &&
+   $(sed -n 's/^timestamp=//p' <<< "$img_info") == "$ts" ]] || \
+    { echo "Error: $images/system.img does not match the $device build $version ($ts)." >&2; exit 1; }
 
 if [[ -n $base_dir ]]; then
     base_dir=$(readlink -m -- "$base_dir")
     [[ -f $base_dir/base.txt ]] || { echo "Error: $base_dir/base.txt missing (version= and timestamp= of the base)." >&2; exit 1; }
     base_version=$(sed -n 's/^version=//p' "$base_dir/base.txt"); base_ts=$(sed -n 's/^timestamp=//p' "$base_dir/base.txt")
     [[ $base_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $base_ts =~ ^[0-9]+$ ]] || { echo "Error: invalid $base_dir/base.txt." >&2; exit 1; }
+    base_device=$(sed -n 's/^device=//p' "$base_dir/base.txt")
+    if [[ -z $base_device ]]; then
+        # Older, manually captured bases may only have a version and timestamp.
+        base_info=$(dump.erofs --cat --path=/system/etc/hyos_build_info.txt "$base_dir/system.img") || exit 1
+        base_device=$(sed -n 's/^device=//p' <<< "$base_info")
+    fi
+    [[ $base_device == "$device" ]] || { echo "Error: $base_dir is not an incremental base for $device." >&2; exit 1; }
     (( base_ts < ts )) || { echo "Error: the base ($base_ts) is not older than this build ($ts)." >&2; exit 1; }
     [[ ! -f $base_dir/SHA256SUMS ]] || (cd -- "$base_dir" && sha256sum --quiet -c SHA256SUMS) || \
         { echo "Error: the base images in $base_dir do not match their SHA256SUMS." >&2; exit 1; }

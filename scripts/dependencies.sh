@@ -198,7 +198,7 @@ HYOS_CAMERA=("${HYOS_BOOTCTL[@]}")
 # built by scripts/payload_packer.sh with cargo --locked into out/tools/ota/ (CARGO_HOME inside).
 HYOS_PAYLOAD_PACKER_URL=https://github.com/rhythmcache/payload_packer
 HYOS_PAYLOAD_PACKER_COMMIT=1bbc92fc477bae7ae3cd508d3092733771dcaec3
-HYOS_OTA_PAYLOAD=(git cargo rustc openssl base64 sha256sum cut stat flock install mkdir mktemp cp rm mv ln od head tr sed grep simg2img file zip unzip tail)
+HYOS_OTA_PAYLOAD=(git cargo rustc openssl base64 sha256sum cut stat flock install mkdir mktemp cp rm mv ln od head tr sed grep simg2img file zip unzip tail dump.erofs)
 
 # Source of each tool, by priority: 1) apt package; 2) pinned local download
 # (version and SHA-256); 3) build of android-tools pinned by commit.
@@ -315,7 +315,7 @@ hyos_dependencies_for() {
         device-check) HYOS_REQUIRED=(adb awk sed grep mkdir date diff) ;;
         ota-payload) HYOS_REQUIRED=("${HYOS_OTA_PAYLOAD[@]}") ;;
         ota-updater) HYOS_REQUIRED=("${HYOS_APK[@]}" unzip zip mktemp javac android-d8) ;;
-        ota-publish) HYOS_REQUIRED=(unzip jq split md5sum stat ln mktemp gh) ;;
+        ota-publish) HYOS_REQUIRED=(unzip jq split md5sum stat ln mktemp flock gh) ;;
         lpa-global) HYOS_REQUIRED=(tar gzip od simg2img lpunpack fsck.erofs sha256sum cut sed find mktemp) ;;
         avb) HYOS_REQUIRED=("${HYOS_AVB[@]}" yq jq simg2img) ;;
         apex) HYOS_REQUIRED=("${HYOS_APK[@]}" "${HYOS_AVB[@]}" yq jq unzip zip perl od) ;;
@@ -798,7 +798,7 @@ hyos_group_tools() {
         device-check) printf '%s\n' adb awk sed grep mkdir date diff ;;
         ota-payload) printf "%s\n" "${HYOS_OTA_PAYLOAD[@]}" ;;
         ota-updater) printf '%s\n' "${HYOS_APK[@]}" unzip zip mktemp javac android-d8 ;;
-        ota-publish) printf '%s\n' unzip jq split md5sum stat ln mktemp gh ;;
+        ota-publish) printf '%s\n' unzip jq split md5sum stat ln mktemp flock gh ;;
         lpa-global) printf '%s\n' tar gzip od simg2img lpunpack fsck.erofs sha256sum cut sed find mktemp ;;
         all) for group in system hyperos extract tests kernel package apk avb audio graphics bootctl vibrator fingerprint-hal camera; do hyos_group_tools "$group"; done ;;
     esac

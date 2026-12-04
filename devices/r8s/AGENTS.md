@@ -79,3 +79,7 @@ and r8s does not inherit it.
   resolution switch and eSIM-specific modules. The optical fingerprint
   integration, radio calls, boot, OrangeFox handoff and Virtual A/B
   install and rollback need separate validation before packaging a ROM.
+- 2026-12-03 — Routed the r8s Updater and release preparation to the
+  fork's GitHub Releases. OTA preparation checks device, target build and
+  incremental source metadata. Saved bases use per-device directories so
+  the same version can be prepared for the r8s and S20+ independently.

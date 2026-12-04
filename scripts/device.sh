@@ -130,3 +130,9 @@ hyos_catalog() {
     [[ -n ${!var:-} ]] || { echo "Error: $var missing from scripts/dependencies.sh." >&2; return 1; }
     printf '%s' "${!var}"
 }
+
+hyos_ota_manifest() {
+    local url
+    url=${HYOS_DEV_OTA_MANIFEST-$(sed -n 's/^OTA_MANIFEST=//p' "$1" | tail -1)}
+    printf '%s' "${url//\{device\}/$HYOS_DEV_DEVICE}"
+}

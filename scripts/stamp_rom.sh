@@ -29,14 +29,15 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -d $port && -n $device && $timestamp =~ ^[0-9]+$ ]] || \
     fail 'Usage: scripts/stamp_rom.sh --port DIR --device DEVICE --timestamp SECONDS'
+source "$ROOT/scripts/device.sh"
+hyos_load_device "$device" || exit 1
 conf=${HYOS_VERSION_CONF:-"$ROOT/configs/version.conf"}
 [[ -f $conf ]] || fail "configs/version.conf missing."
 version=$(sed -n 's/^VERSION=//p' "$conf" | tail -1)
 codename=$(sed -n 's/^CODENAME=//p' "$conf" | tail -1)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Invalid VERSION in configs/version.conf: '$version' (use MAJOR.MINOR.PATCH)."
 [[ $codename =~ ^[A-Za-z0-9._-]*$ ]] || fail "Invalid CODENAME in configs/version.conf: '$codename'."
-manifest=$(sed -n 's/^OTA_MANIFEST=//p' "$conf" | tail -1)
-manifest=${manifest//\{device\}/$device}
+manifest=$(hyos_ota_manifest "$conf")
 url_ok='^https://[^[:space:]"\\]+$'
 [[ -z $manifest || $manifest =~ $url_ok ]] || \
     fail "Invalid OTA_MANIFEST in configs/version.conf: '$manifest' (use an https:// URL)."

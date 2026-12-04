@@ -279,7 +279,7 @@ the behaviour. `demoForceUpgrade` is the same for retail demo units. Other packa
 
 Built on the incremental payload prototype (`docs/virtual-ab.md`).
 
-- **Generation:** `bash scripts/ota_payload.sh y2slte --base out/ota/base/<version>` writes the full
+- **Generation:** `bash scripts/ota_payload.sh y2slte --base out/ota/base/y2slte/<version>` writes the full
   package as before plus `HyOS990_<device>_<version>_from_<base>_ota.zip` and
   `ota_info_from_<base>.txt` (with `base_version`/`base_timestamp`). The base directory holds the
   base build's images, `base.txt` (`version=`, `timestamp=`) and `SHA256SUMS` (checked first).
@@ -289,8 +289,8 @@ Built on the incremental payload prototype (`docs/virtual-ab.md`).
   `builds[0].incrementals = [{base_version, base_timestamp, filename, size, md5, parts, payload}]`,
   split like the full package (`HyOS990_<device>_<version>_from_<base>.zip.NNN`).
 - **Base store:** `ota_publish.sh upload` ends with `save-base` (also an action of its own): the
-  images listed in the OTA `origin.txt` are copied to `out/ota/base/<version>/` (hashes checked; a
-  rebuilt image is refused) with `base.txt`/`SHA256SUMS`, and the older bases are deleted (only the
+  images listed in the OTA `origin.txt` are copied to `out/ota/base/<device>/<version>/` (hashes checked; a
+  rebuilt image is refused) with `base.txt`/`SHA256SUMS`, and that device's older bases are deleted (only the
   last release is kept, user decision). The 0.2.1 base was copied from the device instead
   (`base.txt` notes it).
 - **Updater (`UpdateQuery`):** on A/B, the incremental whose `base_timestamp` equals

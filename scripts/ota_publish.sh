@@ -30,8 +30,8 @@ upload   Uploads the parts and the manifest of the last preparation to release <
          in configs/version.conf (https://github.com/OWNER/REPOSITORY/releases/...).
          Then runs save-base (HYOS_OTA_NO_SAVE_BASE=1 skips it).
 save-base  Copies the images of the last A/B OTA (scripts/ota_payload.sh origin.txt, hashes checked)
-         to out/ota/base/<version>/ with base.txt and SHA256SUMS, the base of the next
-         incremental, and deletes the older bases (only the last release is kept).
+         to out/ota/base/<device>/<version>/ with base.txt and SHA256SUMS, the base
+         of the next incremental. Only the last release of that device is kept.
 
 The manifest only takes effect once the release is published as the latest:
   gh release edit <version> -R OWNER/REPOSITORY --draft=false --latest
@@ -54,11 +54,34 @@ while [[ $# -gt 0 ]]; do
     esac
     shift 2 || fail "Provide a value for $1."
 done
-hyos_device_valid "$device" || fail "Invalid device: $device"
+hyos_load_device "$device" || exit 1
 base="$HYOS_OUT_DIR/ota/$device"
 PART_SIZE=${HYOS_OTA_PART_SIZE:-$((2000 * 1024 * 1024))}  # HYOS_OTA_PART_SIZE: tests only
 
-store_root="$HYOS_OUT_DIR/ota/base"
+store_root="$HYOS_OUT_DIR/ota/base/$device"
+mkdir -p -- "$base"
+exec 9> "$base/.publish.lock"
+flock 9
+temporary=''
+trap '[[ -z $temporary ]] || rm -rf -- "$temporary"' EXIT
+
+validate_ab_zip() {
+    local archive=$1 version=$2 ts=$3 source_version=${4:-}
+    local listing metadata
+    listing=$(unzip -Z1 -- "$archive") || fail "Invalid ZIP: $archive"
+    if ! grep -Fxq payload.bin <<< "$listing"; then
+        [[ -z $source_version ]] || fail "${archive##*/} has no incremental payload."
+        return 0
+    fi
+    metadata=$(unzip -p -- "$archive" META-INF/com/android/metadata) ||
+        fail "${archive##*/} has no A/B metadata."
+    [[ $(sed -n 's/^ota-type=//p' <<< "$metadata") == AB &&
+       $(sed -n 's/^pre-device=//p' <<< "$metadata") == "$device" &&
+       $(sed -n 's/^post-build-incremental=//p' <<< "$metadata") == "$version" &&
+       $(sed -n 's/^post-timestamp=//p' <<< "$metadata") == "$ts" &&
+       $(sed -n 's/^pre-build-incremental=//p' <<< "$metadata") == "$source_version" ]] ||
+        fail "${archive##*/} has A/B metadata inconsistent with $device $version ($ts)."
+}
 
 # entry ZIP NAME DEST: splits ZIP into DEST/NAME.NNN and prints the manifest object
 # {filename, size, md5, parts[, payload]}.
@@ -103,7 +126,7 @@ prepare() {
         [[ -n $zip ]] || fail "No recovery ZIP in out/package/$device (run ./build.sh $device package --format zip)."
     fi
     [[ -f $zip ]] || fail "ZIP missing: $zip"
-    local info version ts zip_device dest full incs='[]' inc iv its bv bts iinfo
+    local info version ts zip_device dest full incs='[]' inc inc_info bv bts iinfo
     info=$(unzip -p -- "$zip" hyos_build_info.txt 2>/dev/null) || \
         fail 'ZIP without hyos_build_info.txt (built before OTA support or without the system/ROM identification module).'
     version=$(sed -n 's/^version=//p' <<< "$info")
@@ -111,11 +134,12 @@ prepare() {
     zip_device=$(sed -n 's/^device=//p' <<< "$info")
     [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $ts =~ ^[0-9]+$ ]] || fail "Invalid hyos_build_info.txt: $info"
     [[ $zip_device == "$device" ]] || fail "ZIP is for $zip_device, not $device."
+    validate_ab_zip "$zip" "$version" "$ts"
     dest="$base/$version"
     [[ ! -e $dest ]] || fail "$dest already exists; version $version was already prepared (change VERSION or delete the directory)."
-    mkdir -p -- "$dest"
+    temporary=$(mktemp -d "$base/.prepare.XXXXXX")
     printf -- '- Version %s, timestamp %s\n' "$version" "$ts" >&2
-    full=$(entry "$zip" "HyOS990_${device}_${version}.zip" "$dest")
+    full=$(entry "$zip" "HyOS990_${device}_${version}.zip" "$temporary")
     # Incrementals of the same build (scripts/ota_payload.sh --base), from the same directory.
     shopt -s nullglob
     for inc in "${zip%/*}"/HyOS990_"$device"_"$version"_from_*_ota.zip; do
@@ -123,13 +147,16 @@ prepare() {
         iinfo="${zip%/*}/ota_info_from_$bv.txt"
         [[ -f $iinfo ]] || fail "info file missing for ${inc##*/}: $iinfo"
         bts=$(sed -n 's/^base_timestamp=//p' "$iinfo")
-        iv=$(unzip -p -- "$inc" hyos_build_info.txt | sed -n 's/^version=//p')
-        its=$(unzip -p -- "$inc" hyos_build_info.txt | sed -n 's/^timestamp=//p')
+        inc_info=$(unzip -p -- "$inc" hyos_build_info.txt) || fail "${inc##*/} has no build information."
         [[ $bv =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $bts =~ ^[0-9]+$ ]] || fail "invalid base in $iinfo"
-        [[ $iv == "$version" && $its == "$ts" ]] || fail "${inc##*/} is not the same build as ${zip##*/}."
+        [[ $(sed -n 's/^version=//p' <<< "$inc_info") == "$version" &&
+           $(sed -n 's/^timestamp=//p' <<< "$inc_info") == "$ts" &&
+           $(sed -n 's/^device=//p' <<< "$inc_info") == "$device" ]] ||
+            fail "${inc##*/} is not the same device and build as ${zip##*/}."
         (( bts < ts )) || fail "${inc##*/}: base $bts is not older than $ts."
+        validate_ab_zip "$inc" "$version" "$ts" "$bv"
         printf -- '- Incremental from %s (%s)\n' "$bv" "$bts" >&2
-        incs=$(jq -c --argjson e "$(entry "$inc" "HyOS990_${device}_${version}_from_${bv}.zip" "$dest")" \
+        incs=$(jq -c --argjson e "$(entry "$inc" "HyOS990_${device}_${version}_from_${bv}.zip" "$temporary")" \
             --arg bv "$bv" --argjson bts "$bts" '. + [{base_version: $bv, base_timestamp: $bts} + $e]' <<< "$incs")
     done
     shopt -u nullglob
@@ -141,9 +168,11 @@ prepare() {
     jq -n --arg device "$device" --arg version "$version" --argjson timestamp "$ts" --argjson changelog "$lines" \
         --argjson full "$full" --argjson incs "$incs" \
         '{device: $device, builds: [{version: $version, timestamp: $timestamp} + $full + {changelog: $changelog}
-          + (if ($incs | length) == 0 then {} else {incrementals: $incs} end)]}' > "$dest/ota-$device.json"
+          + (if ($incs | length) == 0 then {} else {incrementals: $incs} end)]}' > "$temporary/ota-$device.json"
     # The A/B OTA directory of the build (origin.txt), for save-base after the upload.
-    [[ ! -f ${zip%/*}/origin.txt ]] || cp -- "${zip%/*}/origin.txt" "$dest/origin.txt"
+    [[ ! -f ${zip%/*}/origin.txt ]] || cp -- "${zip%/*}/origin.txt" "$temporary/origin.txt"
+    mv -T -- "$temporary" "$dest"
+    temporary=''
     ln -sfn -- "$version" "$base/latest"
     printf -- '- Ready in %s: ota-%s.json, %s incremental(s)\n' "$dest" "$device" "$(jq length <<< "$incs")" >&2
 }
@@ -151,10 +180,12 @@ prepare() {
 # save-base: images of the last prepared A/B OTA become the base of the next incremental.
 save_base() {
     [[ -L $base/latest && -d $base/latest ]] || fail "Nothing prepared for $device (run prepare)."
-    local dir version ts origin images target tmp old
+    local dir version ts origin images target old part img
+    local -a partitions
     dir=$(readlink -f -- "$base/latest"); version=${dir##*/}
     origin="$dir/origin.txt"
     [[ -f $origin ]] || fail "$origin missing (prepare an A/B OTA from scripts/ota_payload.sh)."
+    [[ $(sed -n 's/^device=//p' "$origin") == "$device" ]] || fail "$origin does not belong to $device."
     images=$(sed -n 's/^images=//p' "$origin")
     ts=$(jq -r '.builds[0].timestamp' "$dir/ota-$device.json")
     [[ -d $images && $ts =~ ^[0-9]+$ ]] || fail "images directory or timestamp missing ($images)."
@@ -162,16 +193,25 @@ save_base() {
     if [[ -f $target/base.txt ]] && grep -qx "timestamp=$ts" "$target/base.txt"; then
         printf -- '- Base %s already saved.\n' "$version" >&2; return 0
     fi
+    [[ ! -e $target ]] || fail "A different base already exists at $target."
     mkdir -p -- "$store_root"
-    tmp=$(mktemp -d "$store_root/.save.XXXXXX")
+    temporary=$(mktemp -d "$store_root/.save.XXXXXX")
     printf -- '- Saving the %s images as the next incremental base...\n' "$version" >&2
-    grep -E '^[0-9a-f]{64}  [a-z_]+\.img$' "$origin" > "$tmp/SHA256SUMS"
-    while read -r _ img; do cp -- "$images/$img" "$tmp/$img"; done < "$tmp/SHA256SUMS"
-    (cd -- "$tmp" && sha256sum --quiet -c SHA256SUMS) || { rm -rf -- "$tmp"; fail "the images in $images changed since the OTA was built; rebuild the OTA."; }
-    printf 'version=%s\ntimestamp=%s\ndevice=%s\nsource=%s\n' "$version" "$ts" "$device" "$images" > "$tmp/base.txt"
-    rm -rf -- "$target"; mv -- "$tmp" "$target"
+    read -r -a partitions <<< "$HYOS_DEV_PARTITIONS"
+    for part in "${partitions[@]}"; do
+        img="$part.img"
+        sed -n -E "/^[0-9a-f]{64}  ${part}\\.img$/p" "$origin" >> "$temporary/SHA256SUMS"
+        cp -- "$images/$img" "$temporary/$img"
+    done
+    [[ $(cut -d ' ' -f3 "$temporary/SHA256SUMS") == "$(printf '%s.img\n' "${partitions[@]}")" ]] ||
+        fail "$origin does not contain one hash per $device partition."
+    (cd -- "$temporary" && sha256sum --quiet -c SHA256SUMS) ||
+        fail "the images in $images changed since the OTA was built; rebuild the OTA."
+    printf 'version=%s\ntimestamp=%s\ndevice=%s\nsource=%s\n' "$version" "$ts" "$device" "$images" > "$temporary/base.txt"
+    mv -T -- "$temporary" "$target"
+    temporary=''
     for old in "$store_root"/*/; do
-        old=${old%/}; [[ $old == "$target" ]] && continue
+        old=${old%/}; [[ $old != "$target" && ${old##*/} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
         printf -- '- Deleting the older base %s\n' "${old##*/}" >&2
         rm -rf -- "$old"
     done
@@ -184,7 +224,7 @@ upload() {
     manifest="$dir/ota-$device.json"
     [[ -f $manifest ]] || fail "manifest missing: $manifest"
     if [[ -z $repo ]]; then
-        local url; url=$(sed -n 's/^OTA_MANIFEST=//p' "$ROOT/configs/version.conf" | tail -1)
+        local url; url=$(hyos_ota_manifest "$ROOT/configs/version.conf")
         [[ $url =~ ^https://github\.com/([^/]+/[^/]+)/releases/ ]] || \
             fail 'Provide --repo OWNER/REPOSITORY (OTA_MANIFEST does not point to GitHub releases).'
         repo=${BASH_REMATCH[1]}

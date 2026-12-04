@@ -83,6 +83,7 @@ jobs:
         with:
           path: out/tools/kernel
           key: r8s-kernel-tools-${{ runner.os }}-${{ hashFiles('scripts/dependencies.sh') }}
+          restore-keys: r8s-kernel-tools-${{ runner.os }}-
       - name: Install the pinned kernel toolchain
         run: |
           sudo apt-get update

@@ -8,7 +8,7 @@ failed() { printf 'FAILED: %s\n' "$*" >&2; exit 1; }
 M="$ROOT/port/system/ROM identification"
 
 # Module: device props and contexts, on both targets; reapplication is refused.
-for target in y2s:SM-G986B y2slte:SM-G985F; do
+for target in y2s:SM-G986B y2slte:SM-G985F r8s:SM-G780F; do
     dev=${target%%:*} model=${target#*:}
     p="$work/$dev/fs/system"; mkdir -p "$p/system/etc/selinux"
     printf 'ro.build.version.incremental=OS4\n' > "$p/system/build.prop"
@@ -53,4 +53,8 @@ if HYOS_VERSION_CONF=$conf bash "$ROOT/scripts/stamp_rom.sh" --port "$port" --de
 printf 'VERSION=1.2\n' > "$conf"
 if HYOS_VERSION_CONF=$conf bash "$ROOT/scripts/stamp_rom.sh" --port "$port" --device y2slte --timestamp 3000 2>/dev/null; then failed 'invalid version accepted'; fi
 grep -qx 'ro.hyos.timestamp=2000' "$prop" || failed 'refusal changed build.prop'
+printf 'VERSION=1.2.4\nOTA_MANIFEST=https://example.invalid/ota-{device}.json\n' > "$conf"
+HYOS_VERSION_CONF=$conf bash "$ROOT/scripts/stamp_rom.sh" --port "$work/r8s" --device r8s --timestamp 2400 2>/dev/null
+grep -Fxq 'ro.hyos.ota.manifest=https://github.com/edugrepo1-jpg/HyOS990/releases/latest/download/ota-r8s.json' \
+    "$work/r8s/fs/system/system/build.prop" || failed 'r8s manifest points outside the fork'
 echo 'test_stamp_rom: ok'
