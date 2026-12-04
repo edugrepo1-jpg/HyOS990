@@ -133,3 +133,8 @@ and r8s does not inherit it.
   HTTPS connections. The downloader retains the original MD5 requirement and
   keeps parallel partial files separate from curl partials. The single-connection
   path remains available for comparison or CDN throttling.
+- 2026-12-04 — ServerHive built the GM kernel and verified Image, DTB and
+  DTBO. The official r8s vendor shipped the HIDL 4.0 mapper and allocator
+  with the native SLSI HWC3. Disable the S20+ AIDL graphics bridge on r8s
+  because its gralloc1 backend is absent. Keep the shared ION compatibility
+  rules until the actual graphics and camera paths are tested on-device.
