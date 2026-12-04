@@ -120,11 +120,16 @@ jobs:
             out/tools/android-tools/bin
             out/tools/erofs-utils/bin
           key: ${{ steps.image-tools.outputs.cache-primary-key }}
-      - name: Download and extract the pinned HyperOS and LineageOS firmware
+      - name: Download and verify the pinned HyperOS donor
         run: |
           scripts/downloader.sh hyperos download --config configs/hyperos.conf \
             --version OS4.0.5.0.XPACNXM --catalog devices/r8s/hyperos-donor.json
+      - name: Extract the HyperOS system
+        run: |
           scripts/extractor.sh hyperos extract --discard-archive
+          df -h "$GITHUB_WORKSPACE"
+      - name: Download and extract the r8s LineageOS vendor
+        run: |
           bash scripts/lineage_vendor.sh r8s
           df -h "$GITHUB_WORKSPACE"
       - name: Assemble and package the SM-G780F ROM
