@@ -188,3 +188,10 @@ and r8s does not inherit it.
   ServerHive rebuilt `system.img` with all 24 originals. OrangeFox applied
   that image to `system_a`, and its size and SHA-256 matched the server
   image. The APEX self-test remains enabled.
+- 2026-12-04 — HyOS990 0.2.7 reached `sys.boot_completed=1` on the
+  SM-G780F with GM kernel 4.19.325 and KernelSU/SuSFS in the running
+  config. Android reported file-based encryption. OrangeFox validated
+  the metadata mapping and decrypted user 0 with the Android PIN. The
+  SHA-256 of a file created in Android and read from CE storage matched.
+  The One UI 9 camera [inventory](camera-oneui9.md) records the donor
+  revision, feature flags, the shared lens IDs and the dependency checks.

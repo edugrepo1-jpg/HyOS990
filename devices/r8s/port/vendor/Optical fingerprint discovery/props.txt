@@ -1,0 +1,6 @@
+@build.prop
+persist.vendor.sys.fp.vendor=goodixopt
+ro.hardware.fp.fod=true
+ro.hardware.fp.fod.c=false
+persist.vendor.sys.fp.fod.location.X_Y=${HYOS_DEV_FOD_POSITION}
+persist.vendor.sys.fp.fod.size.width_height=${HYOS_DEV_FOD_SIZE},${HYOS_DEV_FOD_SIZE}
