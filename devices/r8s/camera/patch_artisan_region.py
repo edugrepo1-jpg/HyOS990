@@ -179,6 +179,21 @@ def adapt_camera_outputs(code):
     )
 
 
+def adapt_preview_size(code):
+    # The Samsung JNI wrapper loads libcore2nativeutil from its system namespace.
+    # Camera2 already queries the producer's dimensions on HyperOS.
+    return replace_method(
+        code, "public static getSurfaceSize(Landroid/view/Surface;)Landroid/util/Size;",
+        "->nativeDetectSurfaceDimens(Landroid/view/Surface;[I)I",
+        """    .locals 1
+
+    invoke-static {p0}, Landroid/hardware/camera2/utils/SurfaceUtils;->getSurfaceSize(Landroid/view/Surface;)Landroid/util/Size;
+    move-result-object v0
+    return-object v0
+""",
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apktool_tree", type=Path)
@@ -224,6 +239,9 @@ def main():
     updates[display_util] = adapt_display(display_util.read_text())
     window_manager, = root.glob(f"smali*/{APP}/CameraWindowManager.smali")
     updates[window_manager] = adapt_system_keys(window_manager.read_text())
+    surface_utils, = root.glob("smali*/com/samsung/android/camera/core2/util/NativeUtils.smali")
+    updates[surface_utils] = adapt_preview_size(surface_utils.read_text())
+
 
     for file in root.glob("smali*/**/*.smali"):
         code = updates[file] if file in updates else file.read_text()

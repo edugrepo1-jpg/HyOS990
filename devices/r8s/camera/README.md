@@ -126,7 +126,16 @@ microphone zoom is unavailable because HyperOS does not implement its
 audio-service command. The standalone APK leaves performance hints to the
 HyperOS power HAL. It also disables the Samsung voice shutter until its
 speech engine is available. The preview bridge uses Android Camera2
-output constructors while preserving the donor's encoded stream hints.
+for the dimensions and output configuration. It uses Camera2's default
+stream use case for the standalone APK.
+
+On the r8s, the test APK drew the UI and opened camera ID 0. Camera2
+then reached session configuration, but the r8s vendor camera process
+restarted before a preview frame, both with the donor's stream hints and
+with the default use case. The full Artisan output set has yet to be
+qualified against the r8s vendor. Use the ColorOS lens map and normal
+Camera2 output sets as the hardware baseline. Photo, video and lens
+switching are still unverified.
 
 Native codec loading and Samsung framework calls still need on-device
 qualification. Confirm the activity stays open in logcat and that
