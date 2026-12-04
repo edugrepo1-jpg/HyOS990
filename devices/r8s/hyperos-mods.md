@@ -56,7 +56,8 @@ reported API 102. Test scopes and results:
   a visual change and verified fingerprint illumination and unlock.
 - HyperLight loaded into Settings. The stock Rust launcher started in
   its own HyperOS runtime, but the native HyperLight library was not
-  present in its memory maps. Dock behavior remains unqualified.
+  present in its memory maps. Restarting the launcher with root
+  permission granted to HyperLight did not apply its dock effect.
 
 - [HyperIsland v3.3.5](https://github.com/1812z/HyperIsland/releases/tag/v3.3.5)
   is the closest verified match for “Better Hyper Island”. It extends
