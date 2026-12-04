@@ -141,11 +141,20 @@ fi
 # Kernel slots (platforms/exynos990/port/system/Kernel slots for the ShitBootloader): the new system copies its kernel
 # image to prism in the postinstall step, so the loader kexecs the right kernel after the reboot.
 postinstall_args=()
-if [[ -x $port_fs/system/system/bin/hyos_kernel_slot && -s $port_fs/system/system/etc/hyos990/boot_slot.img ]]; then
-    dump.erofs --cat --path=/system/bin/hyos_kernel_slot "$images/system.img" > /dev/null 2>&1 ||
-        { echo "Error: $images/system.img has no /system/bin/hyos_kernel_slot." >&2; exit 1; }
+slot_script="$port_fs/system/system/bin/hyos_kernel_slot"
+slot_image="$port_fs/system/system/etc/hyos990/boot_slot.img"
+if [[ -x $slot_script && -s $slot_image ]]; then
+    for path in /system/bin/hyos_kernel_slot /system/etc/hyos990/boot_slot.img; do
+        if ! dump.erofs --cat --path="$path" "$work/target/system.img" | cmp -s - "$port_fs/system$path"; then
+            echo "Error: $images/system.img does not contain the current $path." >&2
+            exit 1
+        fi
+    done
     postinstall_args=(--postinstall system:system/bin/hyos_kernel_slot:erofs)
     echo "- postinstall: system/bin/hyos_kernel_slot (kernel slot to prism)" >&2
+elif [[ ${HYOS_DEV_KERNEL_SLOT_REQUIRED:-} == true ]]; then
+    echo "Error: $device requires its kernel slot image and postinstall script. Run the images stage with its loader." >&2
+    exit 1
 fi
 
 # make_payload NAME [packer options...]: signed payload and properties in $work/NAME/.

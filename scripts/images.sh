@@ -117,11 +117,23 @@ AVB_ID="avb1 $("$ROOT/scripts/avb.sh" key-id)" || fail 'AVB key unavailable (scr
 : > "$output/images.txt.tmp"
 # Content identity of a partition (base, modules, fs_config/file_context, AVB).
 calc_id() { # calc_id PARTITION -> id
-    local part=$1 fstype=erofs mods model
+    local part=$1 fstype=erofs mods model boot_file
     [[ $part != system_dlkm ]] || fstype=ext4
     mods=$(touched_by "$part")
     model=$(avb_model "$part") || fail "AVB metadata of $part missing in ${SRC[${BASE[$part]}]}/config/avb/ (redo the ${BASE[$part]} extraction)."
-    { printf '%s\n' "${fstype}1" "$level" "$mods" "$AVB_ID"; cat "$state/base/$part.id"; sha256sum -- "$port/config/fs_config-$part" "$port/config/file_context-$part" "$model"; } | sha256sum | cut -c1-64
+    {
+        printf '%s\n' "${fstype}1" "$level" "$mods" "$AVB_ID"
+        cat "$state/base/$part.id"
+        sha256sum -- "$port/config/fs_config-$part" "$port/config/file_context-$part" "$model"
+        if [[ $part == system ]]; then
+            # These are populated by the images stage after the modules run.
+            for boot_file in boot_slot.img loader.img; do
+                if [[ -s $port/fs/system/system/etc/hyos990/$boot_file ]]; then
+                    sha256sum -- "$port/fs/system/system/etc/hyos990/$boot_file" || exit 1
+                fi
+            done
+        fi
+    } | sha256sum | cut -c1-64
 }
 # ROM stamp (ro.hyos.version and ro.hyos.timestamp, scripts/stamp_rom.sh; modeled on
 # stamp_build_info.sh from ShitStockMod). The timestamp is the base of the OTAs: it only changes

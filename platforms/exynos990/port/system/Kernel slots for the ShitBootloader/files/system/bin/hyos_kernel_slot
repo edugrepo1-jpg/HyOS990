@@ -5,20 +5,22 @@
 # and a status fd. The kernel image of the new slot goes to prism, where the ShitBootloader loader
 # reads it on the next boot: /mnt/rescue/hyos990-boot/boot_<a|b>.img.
 # It runs in the postinstall domain of the policy of the system being updated, not the new one.
-# Builds before 0.2.4 have no prism rules for postinstall, so a write failure only warns: failing
-# here would cancel the whole update ("Optimizing system" in the Updater), and the new system copies
-# its own kernel to prism at boot (vendor/Xiaomi rescue partition on prism, kernel-slot).
+require_slot=false
 src=${0%/bin/*}/etc/hyos990/boot_slot.img
 case $1 in 0) s=a ;; 1) s=b ;; *) echo "hyos_kernel_slot: unknown target slot '$1'" >&2; exit 1 ;; esac
-# A build without the kernel slot feature ships an empty placeholder: nothing to do.
-[ -s "$src" ] || exit 0
-# prism not mounted: nothing to update (a plain boot.img does not use it).
-grep -q ' /mnt/rescue ext4 ' /proc/mounts || exit 0
-warn() { echo "hyos_kernel_slot: $*; the kernel of slot $s was not written to prism" >&2; exit 0; }
+incomplete() {
+    echo "hyos_kernel_slot: $* for slot $s" >&2
+    if "$require_slot"; then exit 1; fi
+    exit 0
+}
+[ -s "$src" ] || incomplete 'missing boot_slot.img'
+grep -q ' /mnt/rescue ext4 ' /proc/mounts || incomplete 'prism is not mounted'
 dir=/mnt/rescue/hyos990-boot dst=/mnt/rescue/hyos990-boot/boot_$s.img
-mkdir -p $dir || warn "cannot create $dir"
-cat "$src" > $dst.tmp && sync && mv $dst.tmp $dst && sync || { rm -f $dst.tmp; warn "copy failed"; }
-chmod 0600 $dst
-cmp -s "$src" $dst || { rm -f $dst; warn "the copy differs"; }
+mkdir -p "$dir" || incomplete "cannot create $dir"
+tmp=$(mktemp "$dst.tmp.XXXXXX") || incomplete 'cannot stage kernel'
+trap 'rm -f -- "$tmp"' EXIT
+cat "$src" > "$tmp" && chmod 0600 "$tmp" && cmp -s "$src" "$tmp" && sync ||
+    incomplete 'could not stage and verify kernel'
+mv -f "$tmp" "$dst" && sync || incomplete 'could not persist kernel'
 echo "hyos_kernel_slot: kernel for slot $s written to prism"
 exit 0

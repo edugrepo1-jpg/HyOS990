@@ -88,3 +88,9 @@ and r8s does not inherit it.
   The bootloader slot wrapper still assumes the S20+ Cirrus haptics firmware.
   The r8s kernel config uses MAX77705. Qualify the r8s loader before testing
   kernel updates through Virtual A/B.
+- 2026-12-03 — The wrapper adds the Cirrus firmware only for devices with
+  cs40l25 haptics. The r8s requires a real slot kernel and matching postinstall
+  script in system.img before building an OTA. On the r8s the postinstall
+  fails if prism is missing or the new slot kernel cannot be staged and
+  verified. The system image cache includes the embedded boot_slot.img and
+  loader.img. Loader sources, hardware boot and rollback still need validation.

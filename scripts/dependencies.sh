@@ -198,7 +198,7 @@ HYOS_CAMERA=("${HYOS_BOOTCTL[@]}")
 # built by scripts/payload_packer.sh with cargo --locked into out/tools/ota/ (CARGO_HOME inside).
 HYOS_PAYLOAD_PACKER_URL=https://github.com/rhythmcache/payload_packer
 HYOS_PAYLOAD_PACKER_COMMIT=1bbc92fc477bae7ae3cd508d3092733771dcaec3
-HYOS_OTA_PAYLOAD=(git cargo rustc openssl base64 sha256sum cut stat flock install mkdir mktemp cp rm mv ln od head tr sed grep simg2img file zip unzip tail dump.erofs)
+HYOS_OTA_PAYLOAD=(git cargo rustc openssl base64 sha256sum cut stat flock install mkdir mktemp cp rm mv ln od head tr sed grep simg2img file zip unzip tail dump.erofs cmp)
 
 # Source of each tool, by priority: 1) apt package; 2) pinned local download
 # (version and SHA-256); 3) build of android-tools pinned by commit.

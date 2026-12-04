@@ -19,6 +19,7 @@
 set -Eeuo pipefail
 root=$(cd -- "${BASH_SOURCE[0]%/*}/.." && pwd)
 source "$root/scripts/dependencies.sh"
+source "$root/scripts/device.sh"
 fail() { echo "Error: $*" >&2; exit 1; }
 device='' port='' kernel='' boot_base='' output='' install=false
 while (( $# )); do
@@ -33,6 +34,7 @@ while (( $# )); do
     esac
 done
 [[ -n $device && -d $port && -d $kernel && -f $boot_base && -n $output ]] || fail 'missing device, --port, --kernel, --boot-base or --output.'
+hyos_load_device "$device" || exit 1
 placeholder="$port/fs/system/system/etc/hyos990/boot_slot.img"
 loader_placeholder="$port/fs/system/system/etc/hyos990/loader.img"
 [[ -e $placeholder ]] || fail "the port has no kernel slot placeholder ($placeholder); module disabled?"
@@ -40,8 +42,14 @@ loader_placeholder="$port/fs/system/system/etc/hyos990/loader.img"
 sbl=${HYOS_SBL_DIR:-"$root/../ShitBootloader"}
 [[ -f $sbl/scripts/build.sh && -f $sbl/src/slots.c ]] || fail "ShitBootloader not found in $sbl (HYOS_SBL_DIR)."
 grep -q 'loader-kernel' "$sbl/scripts/build.sh" || fail "the ShitBootloader in $sbl has no loader mode."
-fw="$port/fs/vendor/firmware"
-for f in cs40l25a.wmfw cs40l20.bin cs40l25a_exc.bin; do [[ -f $fw/$f ]] || fail "vibrator firmware missing: $fw/$f"; done
+fwargs=()
+if [[ ${HYOS_DEV_HAPTICS:-} == cs40l25 ]]; then
+    fw="$port/fs/vendor/firmware"
+    for f in cs40l25a.wmfw cs40l20.bin cs40l25a_exc.bin; do
+        [[ -s $fw/$f ]] || fail "vibrator firmware missing: $fw/$f"
+        fwargs+=(--firmware "$fw/$f")
+    done
+fi
 
 dest="$output/kernel-slot"
 mkdir -p -- "$dest"
@@ -62,7 +70,6 @@ unzip -q -o -- "$zip" boot.img -d "$work"
 
 # 3. SBL builds: slot image (real kernel) and loader (boot partition).
 export SBL_NDK_DIR="${SBL_NDK_DIR:-$HYOS_TOOLS_DIR/audio/ndk-r25c}"
-fwargs=(--firmware "$fw/cs40l25a.wmfw" --firmware "$fw/cs40l20.bin" --firmware "$fw/cs40l25a_exc.bin")
 bash "$sbl/scripts/build.sh" --base "$work/boot.img" --out "$work/slot" "${fwargs[@]}" >&2
 bash "$sbl/scripts/build.sh" --base "$work/boot.img" --out "$work/loader" --loader-kernel "$loader_image" "${fwargs[@]}" >&2
 slot_img=$(ls "$work"/slot/ShitBootloader_*.img | head -1)
