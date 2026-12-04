@@ -339,3 +339,17 @@ and r8s does not inherit it.
   The Xiaomi camera launched and began streaming camera ID 0.
   The Artisan ROM One UI 8.5 camera is now the requested donor for
   the camera port.
+- 2026-12-04 — Bundled the latest upstream KernelSU Next Manager CI
+  artifact at the time of review, `v3.4.2-402-g4db69eac (33757-6)`,
+  as a removable HyperOS preload in `product/data-app/KernelSUNext`.
+  The build verifies its SHA-256 and preserves the upstream APK v2
+  signature, which matches the kernel's trusted certificate. The
+  upstream `legacy` branch for this Linux 4.19 integration is already
+  at `e5f5ec998de8`, with the GM kernel reporting
+  `v3.4.0-legacy (30401-6)`. The Manager matches UAPI 6.
+  The newer `dev` line was used for the Manager APK.
+  The SM-G780F showed the Manager running with the built-in Linux 4.19
+  kernel and SuSFS 2.3.0. The product-only pipeline on ServerHive
+  preserved the APK byte for byte, generated the file contexts and
+  rejected a modified APK. Clean-install preload remains to be
+  exercised with a complete ROM.
