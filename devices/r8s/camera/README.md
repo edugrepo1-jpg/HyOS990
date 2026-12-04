@@ -87,8 +87,11 @@ additional imaging dependencies, including
 `libsecjpeginterface.camera.samsung.so`, `libsccore.so` and
 `libsimba.media.samsung.so`. The transitive
 `libimagecodec.media.quram.so` and
-`libsimba.heifdec.media.samsung.so` were absent from the extracted
-S24+ system, product and vendor trees. The app also references
+`libsimba.heifdec.media.samsung.so` are exported by the S24+'s
+`com.samsung.android.media.imagecodec.system` APEX. Both ARM64
+libraries were found in the extracted APEX payload. Verify their
+namespace and symbol compatibility with HyperOS before integrating
+them. The app also references
 Samsung-specific runtime types including `SemFloatingFeature`,
 `SemDvfsManager` and the camera service worker.
 The three r8s camera runtime patches still require Artisan's prior
