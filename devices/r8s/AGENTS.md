@@ -144,3 +144,12 @@ and r8s does not inherit it.
   compiling the bundled Updater. The Android SDK build-tools version is
   already pinned; the main APK dependency group now installs it and checks
   for javac before the ROM build.
+- 2026-12-04 — Built HyOS990 0.2.7 for SM-G780F on ServerHive from
+  `19f2f9a`. Verified the recovery ZIP integrity, the G780F installer
+  guard, the eight logical images (7,584,436,224 bytes within the group
+  limit), and compared the kernel, DTB and DTBO in the ZIP with the GM
+  build. The composed SELinux policy compiled in policy format 30.
+  `HyOS990_r8s_20261204.zip`: 6,637,931,466 bytes, SHA-256
+  `9aec20e07577c5c373a5ce6eb1eed5a18abb0f16585fc8d5ad3780a00427c0fe`.
+  This is the shared-boot integration package. Hardware boot, OrangeFox
+  compatibility and the production OTA path still require validation.
