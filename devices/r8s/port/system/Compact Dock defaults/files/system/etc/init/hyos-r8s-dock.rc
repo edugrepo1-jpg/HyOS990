@@ -1,0 +1,9 @@
+service hyos_r8s_dock_defaults /system/bin/sh /system/bin/hyos_r8s_dock_defaults.sh
+    user shell
+    group shell
+    seclabel u:r:shell:s0
+    disabled
+    oneshot
+
+on property:sys.boot_completed=1
+    start hyos_r8s_dock_defaults

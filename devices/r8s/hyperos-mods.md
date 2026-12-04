@@ -45,6 +45,12 @@ Screenshot still needs functional qualification on a fresh install.
 
 ### Dock sizing
 
+On the r8s owner profile, unset Dock preferences default to a horizontal
+margin of `54 dp` and a height adjustment of `−16 dp`. The ROM also
+enables the Dock when the activation preference is unset. The first-boot
+task respects all explicit settings, including zero height adjustment or
+a disabled Dock. Existing user choices continue to take precedence.
+
 In **HyperLauncherExt → Dock**, enable the Dock. In **Fundo do dock**,
 increase **Margem horizontal** to narrow the left and right sides, or
 decrease it to widen them. Adjust **Altura** to shrink or expand the

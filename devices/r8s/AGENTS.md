@@ -39,6 +39,13 @@ and r8s does not inherit it.
 
 ## Record
 
+- 2026-12-04 — Added compact native Dock defaults for the r8s, with a
+  54 dp horizontal margin and a −16 dp height adjustment. The boot
+  service only fills unset owner settings. Users retain separate width
+  and height controls in HyperLauncherExt. Checked setting paths and
+  preservation of explicit values offline. Visual qualification
+  belongs to the next full ROM test.
+
 - 2026-12-04 — Raised built-in speaker gain on the VoIP, communication,
   video call and media paths from 18 to 20 CS35L41 control steps. The
   chosen analog change raises nominal gain by 2 dB even at full volume.
