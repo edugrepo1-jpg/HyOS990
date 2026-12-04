@@ -54,7 +54,15 @@ static DEFINE_IDR(zram_index_idr);
 static DEFINE_MUTEX(zram_index_mutex);
 
 static int zram_major;
+/*
+ * lz4 decompresses considerably faster than lzo-rle on the Cortex-A77/A55
+ * with a similar ratio, which shortens swap-in when returning to cached apps.
+ */
+#if IS_ENABLED(CONFIG_CRYPTO_LZ4)
+static const char *default_compressor = "lz4";
+#else
 static const char *default_compressor = "lzo-rle";
+#endif
 
 /* Module params (documentation at end) */
 static unsigned int num_devices = 1;
