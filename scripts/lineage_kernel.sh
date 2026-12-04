@@ -21,7 +21,7 @@ while (( $# )); do
     esac
 done
 fail() { echo "Error: $*" >&2; exit 1; }
-hyos_check_dependencies kernel build
+hyos_check_dependencies kernel check-deps
 # Kernel source, defconfig, fragments, series and tables from the platform and the device
 # (platforms/<platform>/platform.conf, devices/<device>/device.conf).
 hyos_load_device "$device" || exit 1
