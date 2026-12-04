@@ -218,6 +218,10 @@ and r8s does not inherit it.
   composed policy. Allowing that command alone left the Android HAL
   timing out. Directly triggering the kernel loader in OrangeFox with
   the ROM vendor mounted read-only created `wlan0`, `wlan1` and `p2p0`.
-  The r8s init fallback now triggers the same node after the original
-  MAC loader stops and retains access to the factory MAC file. Its
-  SELinux write permission is limited to that node.
+  A vendor trigger tied to `init.svc.macloader` was denied access to
+  that private property. In the final test, the existing Wi-Fi init
+  action uses `exec_start macloader` with a 15-second service timeout
+  and then writes the same boot node. Its SELinux write permission is
+  limited to that node, and the original factory MAC copy runs first.
+  Android exposed all three interfaces, started the original LineageOS
+  supplicant and found 17 networks on the SM-G780F.
