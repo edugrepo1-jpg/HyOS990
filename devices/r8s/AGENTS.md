@@ -125,3 +125,7 @@ and r8s does not inherit it.
 - 2026-12-03 — The ROM workflow can reuse a specific successful r8s kernel
   run, or build the same GM kernel on GitHub from the version in the checkout.
   The ROM job verifies the resulting source pin, device, config and hashes.
+- 2026-12-03 — Kept the donor archive on the runner, following the upstream
+  extractor. The first-stage ramdisk script reads `init_boot.img` from that
+  archive after extraction. CI checks the ramdisk during donor extraction so
+  an incompatible image fails before port assembly.

@@ -146,7 +146,8 @@ jobs:
             --version OS4.0.5.0.XPACNXM --catalog devices/r8s/hyperos-donor.json
       - name: Extract the HyperOS system
         run: |
-          scripts/extractor.sh hyperos extract --discard-archive
+          scripts/extractor.sh hyperos extract
+          bash scripts/hyperos_ramdisk.sh
           df -h "$GITHUB_WORKSPACE"
       - name: Download and extract the r8s LineageOS vendor
         run: |

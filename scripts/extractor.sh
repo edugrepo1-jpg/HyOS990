@@ -27,7 +27,6 @@ Options:
   --output DIRECTORY   Extraction base (default: out/extract/)
   --keep-intermediate  Keep super.img, the package content and the
                        partition images (by default, everything is deleted at the end)
-  --discard-archive    Remove the downloaded archive after unpacking it (ephemeral CI)
   --force              Delete the existing extraction of this version and redo it
   --skip-filesystems   Stop at level 2 (do not mount or copy the partition contents)
 
@@ -49,14 +48,13 @@ shift
 [[ $provider == hyperos ]] || fail 'Invalid source; use hyperos.'
 action=extract
 if [[ $# -gt 0 && ( $1 == extract || $1 == check-deps ) ]]; then action=$1; shift; fi
-input='' output="$HYOS_OUT_DIR/extract" downloads="$HYOS_OUT_DIR/downloads" keep=false force=false skip_fs=false discard_archive=false
+input='' output="$HYOS_OUT_DIR/extract" downloads="$HYOS_OUT_DIR/downloads" keep=false force=false skip_fs=false
 while [[ $# -gt 0 ]]; do
     option=$1
     shift
     case $option in
         --help|-h) help; exit 0 ;;
         --keep-intermediate) keep=true; continue ;;
-        --discard-archive) discard_archive=true; continue ;;
         --force) force=true; continue ;;
         --skip-filesystems) skip_fs=true; continue ;;
         --input|--output|--downloads) ;;
@@ -255,9 +253,6 @@ else
     info '==> Level 1: unpacking the package'
     unpack_hyperos
     : > "$destination/.stamps/package.done"
-fi
-if [[ $discard_archive == true && -f $destination/package/images/super.img ]]; then
-    rm -- "$input"
 fi
 
 if [[ -f $destination/.stamps/partitions.done ]]; then
