@@ -116,3 +116,9 @@ and r8s does not inherit it.
   decryption must be validated separately. The official r8s tree declares
   optical UDFPS at (540, 2144), radius 100. The maintained vendor HAL stays
   in place until the HyperOS optical brightness path is validated.
+- 2026-12-03 — Compared the GitHub workflow against the upstream workstation
+  build. The fork now logs the donor download, HyperOS extraction and
+  LineageOS extraction separately. Before assembling the recovery ZIP it
+  checks that all eight images fit the r8s dynamic partition group. The
+  shared-boot integration package omits the OTA feed. The loader variant
+  requires the per-slot boot image in the recovery ZIP.

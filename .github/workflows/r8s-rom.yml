@@ -57,6 +57,7 @@ jobs:
               mkdir -p "$slots" "$prism"
               printf 'ENABLED=false\n' > "$slots/module.conf"
               printf 'ENABLED=false\n' > "$prism/module.conf"
+              sed -i 's|^OTA_MANIFEST=.*|OTA_MANIFEST=|' devices/r8s/device.conf
               ;;
             *) exit 1 ;;
           esac
@@ -134,7 +135,30 @@ jobs:
           df -h "$GITHUB_WORKSPACE"
       - name: Assemble and package the SM-G780F ROM
         run: |
-          ./build.sh r8s base patches apps images package --fast --format zip
+          ./build.sh r8s base patches apps images --fast
+          source scripts/device.sh
+          hyos_load_device r8s
+          awk -F '\t' -v parts="$HYOS_DEV_PARTITIONS" -v limit="$HYOS_DEV_SUPER_GROUP_SIZE" '
+            BEGIN { count = split(parts, names, " "); for (i = 1; i <= count; i++) expected[names[i]] = 1 }
+            NF != 3 || !($1 in expected) || seen[$1]++ || $3 !~ /^[0-9]+$/ || $3 == 0 || $3 % 4096 { bad = 1; next }
+            { total += $3 }
+            END {
+              printf "SM-G780F dynamic images: %.0f of %.0f bytes\n", total, limit
+              if (bad || length(seen) != count || total > limit) {
+                print "Invalid, incomplete or oversized set of SM-G780F dynamic images." > "/dev/stderr"
+                exit 1
+              }
+            }
+          ' out/images/r8s-lineage/images.txt
+          if [[ $BOOT_MODE == shared ]]; then
+            system_props=out/port/r8s-lineage/fs/system/system/build.prop
+            test -s "$system_props"
+            if grep -q '^ro\.hyos\.ota\.manifest=' "$system_props"; then
+              echo 'The shared-boot integration image must not advertise loader OTAs.' >&2
+              exit 1
+            fi
+          fi
+          ./build.sh r8s package --fast --format zip
           output=out/package/r8s-lineage
           roms=("$output"/HyOS990_r8s_*.zip)
           test "${#roms[@]}" = 1 && test -s "${roms[0]}"
@@ -144,6 +168,12 @@ jobs:
           for entry in boot.img dtbo.img vbmeta.img dynamic_partitions_op_list hyos_build_info.txt; do
             grep -Fx "$entry" <<< "$listing"
           done
+          if [[ $BOOT_MODE == loader ]]; then
+            grep -Fx 'boot_slot.img' <<< "$listing"
+          elif grep -Fxq 'boot_slot.img' <<< "$listing"; then
+            echo 'The shared-boot package unexpectedly contains a per-slot kernel.' >&2
+            exit 1
+          fi
           unzip -p "$rom" hyos_build_info.txt | grep -Fx 'device=r8s'
           unzip -p "$rom" META-INF/com/google/android/updater-script | grep -F 'is_substring("G780F"'
           (cd "$output" && sha256sum "${rom##*/}" > SHA256SUMS)
