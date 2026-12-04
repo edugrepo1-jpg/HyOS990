@@ -34,6 +34,11 @@ Inventory these dependencies from the same APK and successful One UI 9 build bef
 the device module. Keep the existing camera provider and test the Samsung camera as a separate
 entry point until the preview, still and video paths work for each exposed lens.
 
+The split `e2sxxx` APK in the repository reassembles with valid ZIP
+integrity. Its manifest reports Samsung Camera 16.0.00.66, compiled
+for SDK 36, and requires the `semextendedformat` and `secimaging`
+libraries. The One UI 9 runtime patch requires the Android 17 donor.
+
 The nine source tests at the pinned revision passed locally. They exercise
 resolution enums, rejection of unknown modes and changed APK structures, and
 the HDR node mapping.

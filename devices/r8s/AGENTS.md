@@ -202,6 +202,13 @@ and r8s does not inherit it.
   leaves the optical path to its original hardware callbacks. The r8s
   accepted the same 440,2044–640,2244 touch rectangle used in ColorOS
   and accepted and read back both ColorOS mask-brightness values.
+  The backup's `R8sFingerprintCompat` sends Samsung down and up
+  requests through HIDL. The LineageOS AIDL session already forwards
+  these requests. The HyOS `FingerprintService` received the Android
+  controller but returned immediately after its permission check,
+  leaving the provider without an overlay. The r8s module restores
+  AOSP's provider registration and retains the permission check.
+  The modified services JAR rebuilt with the original class count.
 - 2026-12-04 — Regression check against the December 3 release notes.
   NFC reported enabled with the Samsung HAL, with physical tag reads
   still pending. Mi Shop, Youpin and Duokan Reader remained present
