@@ -361,3 +361,18 @@ and r8s does not inherit it.
   from HyOS990. The camera preflight checks the declared libraries
   and resolves Android absolute symlinks inside the staged partitions.
   See `camera/README.md` for the donor modes and compatibility checks.
+- 2026-12-04 — Diagnosed two Xiaomi camera failures on the SM-G780F.
+  The Xiaomi app compared the proximity reading with a fixed 3.0
+  threshold. The Samsung sensor reports 0.0 near and 1.0 at its
+  far limit, making both readings appear near. The r8s camera keeps
+  the existing threshold and treats a reading at the advertised
+  sensor limit as far. The app also resolved the front selection
+  to ID -1 because the Samsung HAL has no Xiaomi camera role tags.
+  The r8s module registers the missing primary roles only after
+  checking Camera2 lens-facing metadata for IDs 0 and 1. The
+  existing donor roles are retained wherever they are available.
+  ServerHive rebuilt and signed the APK, preserving its DEX class
+  count. The product module removes the donor OAT artifacts.
+  The rebuilt APK is signed with HyOS's platform key, which differs
+  from the installed Xiaomi camera certificate. Runtime testing
+  after a product-image upgrade is still pending.
