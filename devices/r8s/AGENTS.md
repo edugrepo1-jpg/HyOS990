@@ -140,3 +140,7 @@ and r8s does not inherit it.
   rules until the actual graphics and camera paths are tested on-device.
   The r8s vendor has no vendor_fp_prop. Apply the ultrasonic property
   rule only on QBT2000 devices; the other SELinux rules remain validated.
+- 2026-12-04 — Found that a fresh build missed the D8 launcher when
+  compiling the bundled Updater. The Android SDK build-tools version is
+  already pinned; the main APK dependency group now installs it and checks
+  for javac before the ROM build.
