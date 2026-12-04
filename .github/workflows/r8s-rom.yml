@@ -101,11 +101,25 @@ jobs:
           path: out/tools/kernel
           key: r8s-kernel-tools-${{ runner.os }}-${{ hashFiles('scripts/dependencies.sh') }}
           restore-keys: r8s-kernel-tools-${{ runner.os }}-
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: image-tools
+        with:
+          path: |
+            out/tools/android-tools/bin
+            out/tools/erofs-utils/bin
+          key: r8s-image-tools-ubuntu24-${{ hashFiles('scripts/android_tools.sh', 'scripts/erofs_utils.sh', 'patches/android-tools/**') }}
       - name: Prepare HyOS build dependencies
         run: |
           if [[ ! -c /dev/fuse ]]; then sudo modprobe fuse; fi
           test -c /dev/fuse
           ./build.sh r8s deps
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.image-tools.outputs.cache-hit != 'true'
+        with:
+          path: |
+            out/tools/android-tools/bin
+            out/tools/erofs-utils/bin
+          key: ${{ steps.image-tools.outputs.cache-primary-key }}
       - name: Download and extract the pinned HyperOS and LineageOS firmware
         run: |
           scripts/downloader.sh hyperos download --config configs/hyperos.conf \

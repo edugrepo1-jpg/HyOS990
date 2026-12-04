@@ -1035,9 +1035,8 @@ hyos_dependencies_main() {
             bash "$HYOS_ROOT/scripts/audio_dependencies.sh" || return 1
         fi
     fi
-    if [[ $group == audio || $group == all ]]; then
-        bash "$HYOS_ROOT/scripts/bluetooth_sources.sh" prepare || return 1
-    fi
+    # The old Samsung vendor module consumed these legacy Bluetooth binaries.
+    # The LineageOS 24.0 vendor carries its own Bluetooth HAL.
     if [[ $group == all ]]; then
         hyos_dependencies_key
         mkdir -p -- "$HYOS_DEPS_CACHE"
