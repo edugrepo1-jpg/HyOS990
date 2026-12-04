@@ -13,6 +13,7 @@ export HYOS_OUT_DIR="$work/out" HYOS_PROGRESS=0
 cat > "$work/scripts/dependencies.sh" <<'MOCK'
 export PATH="$ROOT/bin:$PATH"
 hyos_check_dependencies() { :; }
+HYOS_LINEAGE_R8S_KERNEL_COMMIT=1a781d0331ae4bf4dea6d99be05af1df8c333310
 MOCK
 cat > "$work/scripts/bootimg.sh" <<'MOCK'
 #!/usr/bin/env bash
@@ -146,6 +147,27 @@ grep -q 'HyOS990 kernel for the Galaxy S20+ LTE (G985F)' "$work/kernel-edify"
 grep -q 'assert(package_extract_file("boot.img"' "$work/kernel-edify"
 [[ $(unzip -Z1 "$zipfile" | grep -c '\.img$') == 2 ]]
 echo 'OK: standalone LTE ZIP, restricted to the model and without system images'
+# r8s packages require the pinned device kernel and verified boot files.
+r8s_kernel="$HYOS_OUT_DIR/kernel/out/r8s"
+r8s_port="$HYOS_OUT_DIR/port/r8s"
+cp -a "$HYOS_OUT_DIR/kernel/out/y2s" "$r8s_kernel"
+cp -a "$HYOS_OUT_DIR/port/y2s" "$r8s_port"
+r8s_package=(bash "$work/scripts/package.sh" build --device r8s --format kernel --output "$work/r8s-kernel-package")
+if "${r8s_package[@]}" > "$work/r8s.log" 2>&1; then exit 1; fi
+grep -q 'Kernel provenance required for r8s' "$work/r8s.log"
+printf 'device=y2s\ncommit=1a781d0331ae4bf4dea6d99be05af1df8c333310\n' > "$r8s_kernel/origin.txt"
+(cd "$r8s_kernel" && sha256sum Image dtb.img dtbo.img > SHA256SUMS)
+if "${r8s_package[@]}" > "$work/r8s.log" 2>&1; then exit 1; fi
+grep -q 'does not identify a kernel for r8s' "$work/r8s.log"
+sed -i 's/device=y2s/device=r8s/' "$r8s_kernel/origin.txt"
+printf 'overlay-r8s' > "$r8s_kernel/dtbo.img"
+if "${r8s_package[@]}" > "$work/r8s.log" 2>&1; then exit 1; fi
+grep -q 'Kernel artifact checksum failed for r8s' "$work/r8s.log"
+(cd "$r8s_kernel" && sha256sum Image dtb.img dtbo.img > SHA256SUMS)
+"${r8s_package[@]}" > "$work/r8s.log" 2>&1 || { cat "$work/r8s.log"; exit 1; }
+unzip -p "$work/r8s-kernel-package/HyOS990_kernel_r8s_$(date +%Y%m%d).zip" META-INF/com/google/android/updater-script |
+    grep -Fq 'is_substring("G780F"'
+echo 'OK: r8s refuses mixed or changed kernel artifacts; valid kernel ZIP is restricted to G780F'
 port_lte="$HYOS_OUT_DIR/port/y2slte"
 mkdir -p "$port_lte/state"
 touch "$port_lte/state/incomplete"

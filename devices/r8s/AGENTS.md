@@ -83,3 +83,8 @@ and r8s does not inherit it.
   fork's GitHub Releases. OTA preparation checks device, target build and
   incremental source metadata. Saved bases use per-device directories so
   the same version can be prepared for the r8s and S20+ independently.
+- 2026-12-03 — r8s package creation checks the kernel's device, pinned
+  LineageOS commit, and the hashes of Image, DTB and DTBO before packaging.
+  The bootloader slot wrapper still assumes the S20+ Cirrus haptics firmware.
+  The r8s kernel config uses MAX77705. Qualify the r8s loader before testing
+  kernel updates through Virtual A/B.

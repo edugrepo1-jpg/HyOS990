@@ -85,10 +85,26 @@ output=${output:-"$HYOS_OUT_DIR/package/$device"}
 # (LineageOS vendor base: the official LineageOS boot.img, whose ramdisk matches its vendor).
 boot_base=${boot_base:-"$kernel/boot.img"}
 [[ $format == kernel || -f $images/images.txt ]] || fail "Images missing in $images; run the images stage first."
+if $with_kernel; then
+    [[ ! -f $kernel/.hyos-kernel-incomplete ]] || fail "Incomplete kernel build in $kernel; run the kernel stage."
+    if [[ -f $kernel/origin.txt ]]; then
+        [[ $(sed -n 's/^device=//p' "$kernel/origin.txt") == "$device" ]] ||
+            fail "$kernel/origin.txt does not identify a kernel for $device."
+    fi
+    if [[ -n ${HYOS_DEV_KERNEL_CATALOG:-} ]]; then
+        [[ -f $kernel/origin.txt && -f $kernel/SHA256SUMS ]] ||
+            fail "Kernel provenance required for $device; use the kernel build artifacts."
+        expected_commit=$(hyos_catalog KERNEL_COMMIT) || exit 1
+        [[ $(sed -n 's/^commit=//p' "$kernel/origin.txt") == "$expected_commit" ]] ||
+            fail "$kernel was not built from the pinned kernel base for $device."
+        [[ $(cut -d ' ' -f3 "$kernel/SHA256SUMS") == $'Image\ndtb.img\ndtbo.img' ]] ||
+            fail "Unexpected files listed in $kernel/SHA256SUMS."
+        (cd -- "$kernel" && sha256sum --check --strict --quiet SHA256SUMS) ||
+            fail "Kernel artifact checksum failed for $device."
+    fi
+fi
 pick() { local -a f=(); shopt -s nullglob; f=($1); shopt -u nullglob; (( ${#f[@]} == 1 )) || fail "One extraction expected in $1."; printf '%s' "${f[0]}"; }
-# Fixed AVB inputs in configs/avb (29/11/2026, the Samsung firmware is no longer used): the factory
-# SM-G986B vbmeta.img (same for both targets; patched to flags 3 below) and the AVB footer templates
-# of the factory boot and dtbo (partition size, algorithm, salt), taken from G986BXXSNHYB2.
+# Use the selected device's factory vbmeta and boot/DTBO footer templates.
 avb_dir="$ROOT/$HYOS_DEV_AVB_DIR"
 stock_vbmeta="$avb_dir/$HYOS_DEV_AVB_VBMETA"
 [[ -f $stock_vbmeta && -f $avb_dir/boot.toml && -f $avb_dir/dtbo.toml ]] || fail "AVB inputs missing in $avb_dir."
@@ -122,7 +138,6 @@ fi
 
 # --- Kernel: boot.img with the port fstab in the ramdisk, dtbo and vbmeta -------------
 if $with_kernel; then
-    [[ ! -f $kernel/.hyos-kernel-incomplete ]] || fail "Incomplete kernel build in $kernel; run the kernel stage."
     for f in Image dtb.img dtbo.img; do [[ -f $kernel/$f ]] || fail "Incomplete kernel in $kernel ($f missing); run the kernel stage."; done
     [[ -f $boot_base ]] || fail "Boot base missing: $boot_base; run the kernel stage."
     fstab="$port/fs/vendor/etc/$vendor_fstab"
