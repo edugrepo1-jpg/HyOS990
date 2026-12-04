@@ -121,7 +121,7 @@ jobs:
           if [[ $VARIANT == loader ]]; then
             grep -Fx 'CONFIG_HYOS_LOADER=y' "$config"
             grep -Fx 'CONFIG_KEXEC=y' "$config"
-            if grep -Eq '^CONFIG_(TZDEV|KSU|KSU_SUSFS)=[ym]$' "$config"; then
+            if grep -Eq '^CONFIG_(TZDEV|KSU|KSU_SUSFS|LEDS_RT8547)=[ym]$' "$config"; then
               echo 'A runtime-only feature is enabled in the loader kernel.' >&2
               exit 1
             fi

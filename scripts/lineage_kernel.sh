@@ -116,8 +116,12 @@ make_args+=(KSU_VERSION_OVERRIDE=30401 KSU_VERSION_TAG_OVERRIDE=v3.4.0-legacy)
 make "${make_args[@]}" "$HYOS_PLAT_KERNEL_DEFCONFIG" "$HYOS_DEV_KERNEL_DEVICE_FRAGMENT" ${HYOS_PLAT_KERNEL_FRAGMENT:-}
 if (( loader )); then
     # The loader fragment goes on top; olddefconfig drops whatever depended on the removed parts.
+    loader_fragments=("$root/${HYOS_PLAT_KERNEL_LOADER_CONFIG:?the platform has no KERNEL_LOADER_CONFIG}")
+    if [[ -n ${HYOS_DEV_KERNEL_LOADER_FRAGMENT:-} ]]; then
+        loader_fragments+=("$root/$HYOS_DEV_KERNEL_LOADER_FRAGMENT")
+    fi
     KCONFIG_CONFIG="$build/.config" "$src/scripts/kconfig/merge_config.sh" -m -O "$build" "$build/.config" \
-        "$root/${HYOS_PLAT_KERNEL_LOADER_CONFIG:?the platform has no KERNEL_LOADER_CONFIG}" > /dev/null
+        "${loader_fragments[@]}" > /dev/null
     make "${make_args[@]}" olddefconfig
     grep -q "^CONFIG_TZDEV=y" "$build/.config" && fail "loader config still has CONFIG_TZDEV."
     make "${make_args[@]}" -j"$jobs" Image
