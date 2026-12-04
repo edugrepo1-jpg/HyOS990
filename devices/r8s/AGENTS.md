@@ -39,6 +39,12 @@ and r8s does not inherit it.
 
 ## Record
 
+- 2026-12-04 — Tested the supplied legacy Launcher V7 directly on the
+  r8s. Package Manager accepted the signed DEX APK and reported
+  7.50.06.2534. Home crashed on Android 17 while loading MainApplication
+  with Vector and Zygisk disabled for the trial. The Rust build
+  selection remains in place. See `hyperos-mods.md`.
+
 - 2026-12-04 — Added compact native Dock defaults for the r8s, with a
   54 dp horizontal margin and a −16 dp height adjustment. The boot
   service only fills unset owner settings. Users retain separate width

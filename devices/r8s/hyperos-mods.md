@@ -43,6 +43,21 @@ The r8s build enables Launcher, its companion, Control Center, and
 Screenshot. Launcher and Control Center passed temporary mount tests.
 Screenshot still needs functional qualification on a fresh install.
 
+### Legacy Launcher V7
+
+The supplied `HyperOS_LauncherV7@kashis_cringey_stuffs.zip` contains
+MiuiHome 7.50.06.2534, a DEX launcher using the same package as Rust
+MiuiHome 8.01.02.9258. Its original v3 APK signature failed the integrity
+check. A separately signed APK was accepted on the SM-G780F with
+Vector and Zygisk disabled for the trial. Android then failed to load
+`com.miui.home.MainApplication` when starting Home. The class was
+present in the signed APK's DEX. The trial retained the r8s framework
+overlay and did not install XiaomiEUExt, whose optional integration
+is for app hiding and search. Keep the verified Rust Launcher as the
+r8s build default. The V7 author describes the legacy release and
+the separate Rust branch in the
+[Mods Center launcher repository](https://github.com/Mods-Center/HyperOS-Launcher/releases).
+
 ### Dock sizing
 
 On the r8s owner profile, unset Dock preferences default to a horizontal
