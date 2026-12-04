@@ -1,0 +1,4 @@
+vendor/etc/hyos-fingerprint 0 0 755 capabilities=0x0
+vendor/etc/hyos-fingerprint/NOTICE 0 0 644 capabilities=0x0
+vendor/etc/hyos-fingerprint/ORIGIN.txt 0 0 644 capabilities=0x0
+vendor/etc/hyos-fingerprint/SHA256SUMS 0 0 644 capabilities=0x0

@@ -3,8 +3,8 @@
 # Installs the HyOS990 fingerprint HAL built by scripts/fingerprint_hal_build.sh
 # (modules/exynos990/fingerprint, 02/12/2026) over the LineageOS one with the same name: the
 # LineageOS Samsung AIDL HAL plus the HyperOS finger events (VENDOR 22/23), the Xiaomi
-# IXiaomiFingerprint extension and the sec_ts reader mode, so HyperOS needs no fingerprint code in
-# services.jar. Runs in the LineageOS hal_fingerprint_default domain.
+# IXiaomiFingerprint extension. The QBT2000 additionally uses the sec_ts reader mode.
+# Runs in the LineageOS hal_fingerprint_default domain.
 set -Eeuo pipefail
 root=${HYOS_ROOT_DIR:?}
 source "$root/scripts/dependencies.sh"
@@ -32,11 +32,15 @@ v=$(tr -d '[:space:]' < "$sel/plat_sepolicy_vers.txt"); v=${v//./_}
 for t in system_server system_app; do
     grep -q "[( ]${t}_$v[) ]" "$sel/plat_pub_versioned.cil" || { echo "Error: platform type missing: ${t}_$v" >&2; exit 1; }
 done
-for t in hal_fingerprint_default sysfs_sec_touchscreen sysfs_touchscreen_writable; do
+types=(hal_fingerprint_default)
+if [[ ${HYOS_DEV_FOD_SENSOR:-} == qbt2000 ]]; then
+    types+=(sysfs_sec_touchscreen sysfs_touchscreen_writable)
+fi
+for t in "${types[@]}"; do
     grep -Eq "\(type $t\)" "$cil" || { echo "Error: vendor type missing: $t" >&2; exit 1; }
 done
 sed "s/@V@/$v/g" >> "$cil" <<'CIL'
-; HYOS990-FPHAL-BEGIN (vendor/LineageOS fingerprint/): Xiaomi extension and sec_ts reader mode
+; HYOS990-FPHAL-BEGIN (vendor/LineageOS fingerprint/): Xiaomi extension
 (type hyos_fingerprint_ext_service)
 (roletype object_r hyos_fingerprint_ext_service)
 (typeattributeset service_manager_type (hyos_fingerprint_ext_service))
@@ -45,11 +49,15 @@ sed "s/@V@/$v/g" >> "$cil" <<'CIL'
 (allow system_app_@V@ hyos_fingerprint_ext_service (service_manager (find)))
 (allow system_app_@V@ hal_fingerprint_default (binder (call transfer)))
 (allow hal_fingerprint_default system_app_@V@ (binder (call transfer)))
+CIL
+if [[ ${HYOS_DEV_FOD_SENSOR:-} == qbt2000 ]]; then
+    cat >> "$cil" <<'CIL'
 (allow hal_fingerprint_default sysfs_sec_touchscreen (dir (search)))
 (allow hal_fingerprint_default sysfs_sec_touchscreen (file (read getattr open)))
 (allow hal_fingerprint_default sysfs_touchscreen_writable (file (write getattr open append)))
-; HYOS990-FPHAL-END
 CIL
+fi
+printf '%s\n' '; HYOS990-FPHAL-END' >> "$cil"
 grep -q '^vendor\.xiaomi\.hardware\.fingerprintextension\.IXiaomiFingerprint/default ' "$sc" &&
     { echo 'Error: IXiaomiFingerprint service context already present.' >&2; exit 1; }
 printf 'vendor.xiaomi.hardware.fingerprintextension.IXiaomiFingerprint/default u:object_r:hyos_fingerprint_ext_service:s0\n' >> "$sc"

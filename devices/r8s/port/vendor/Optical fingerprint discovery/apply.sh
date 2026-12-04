@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -Eeuo pipefail
 
+# Keep the Goodix AIDL path and optical brightness handling while adding the
+# HyperOS acquire events and Xiaomi fingerprint extension from the base HAL.
+bash "${HYOS_ROOT_DIR:?}/platforms/exynos990/port/vendor/LineageOS/fingerprint/apply.sh"
+
 sepolicy="$HYOS_PARTITION_DIR/etc/selinux"
 version=$(tr -d '[:space:]' < "$sepolicy/plat_sepolicy_vers.txt")
 version=${version//./_}
