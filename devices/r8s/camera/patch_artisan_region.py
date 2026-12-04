@@ -16,6 +16,124 @@ VERSION_FIELDS = {"SEM_FIRST_SDK_INT": "firstSdk", "SEM_PLATFORM_INT": "samsungP
 VERSION_READ = re.compile(r"sget ([vp]\d+), Landroid/os/Build\$VERSION;->(SEM_[A-Z_]+):I")
 
 
+def replace_method(code, declaration, original_call, body):
+    header = f".method {declaration}"
+    method = re.compile(
+        rf"(^{re.escape(header)}\n)((?:(?!^[.]end method).)*)(^[.]end method$)",
+        re.MULTILINE | re.DOTALL,
+    )
+    match = method.search(code)
+    if match is None or original_call not in match[2]:
+        raise ValueError(f"expected original lookup in {declaration}")
+    return code[:match.start(2)] + body + code[match.end(2):]
+
+
+def adapt_display(code):
+    # Leave the active HyperOS profile alone and let Android size the app window.
+    code = replace_method(
+        code, "public static enableMdnieCameraMode(Landroid/content/Context;Z)V",
+        "Lcom/samsung/android/hardware/display/SemMdnieManager;",
+        "    .locals 0\n\n    return-void\n",
+    )
+    return replace_method(
+        code, "public static isFitToActiveDisplay(Landroid/content/Context;)Z",
+        "Landroid/hardware/display/DisplayManager;->semIsFitToActiveDisplay()Z",
+        "    .locals 1\n\n    const/4 v0, 0x0\n    return v0\n",
+    )
+
+
+def adapt_call_audio(code):
+    owner = f"L{APP}/provider/CallStateManager;"
+    manager_field = owner + "->mHyosAudioManager:Landroid/media/AudioManager;"
+    context_lookup = f"    invoke-direct {{p0}}, {owner}->getAudioContext()Landroid/content/Context;\n"
+    code = replace_method(
+        code, "private registerCallStateListeners()V", "->registerCallStateListener(",
+        f"""    .locals 3
+
+    iget-object v0, p0, {manager_field}
+    if-nez v0, :done
+
+{context_lookup}    move-result-object v0
+    const-class v1, Landroid/media/AudioManager;
+    invoke-virtual {{v0, v1}}, Landroid/content/Context;->getSystemService(Ljava/lang/Class;)Ljava/lang/Object;
+    move-result-object v1
+    check-cast v1, Landroid/media/AudioManager;
+    if-eqz v1, :done
+    invoke-virtual {{v0}}, Landroid/content/Context;->getMainExecutor()Ljava/util/concurrent/Executor;
+    move-result-object v2
+    invoke-virtual {{v1, v2, p0}}, Landroid/media/AudioManager;->addOnModeChangedListener(Ljava/util/concurrent/Executor;Landroid/media/AudioManager$OnModeChangedListener;)V
+    iput-object v1, p0, {manager_field}
+
+    :done
+    return-void
+""",
+    )
+    code = replace_method(
+        code, "private unregisterCallStateListeners()V", "->unregisterAudioModeReceiver()V",
+        f"""    .locals 2
+
+    iget-object v0, p0, {manager_field}
+    if-eqz v0, :done
+    const/4 v1, 0x0
+    iput-object v1, p0, {manager_field}
+    invoke-virtual {{v0, p0}}, Landroid/media/AudioManager;->removeOnModeChangedListener(Landroid/media/AudioManager$OnModeChangedListener;)V
+
+    :done
+    return-void
+""",
+    )
+    code = replace_method(
+        code, "public static isCalling(Landroid/content/Context;)Z", "->isOffHook(",
+        """    .locals 2
+
+    const-class v0, Landroid/media/AudioManager;
+    invoke-virtual {p0, v0}, Landroid/content/Context;->getSystemService(Ljava/lang/Class;)Ljava/lang/Object;
+    move-result-object v0
+    check-cast v0, Landroid/media/AudioManager;
+    if-eqz v0, :idle
+    invoke-virtual {v0}, Landroid/media/AudioManager;->getMode()I
+    move-result v0
+    const/4 v1, 0x2
+    if-eq v0, v1, :in_call
+    const/4 v1, 0x3
+    if-eq v0, v1, :in_call
+
+    :idle
+    const/4 v0, 0x0
+    return v0
+
+    :in_call
+    const/4 v0, 0x1
+    return v0
+""",
+    )
+    code = code.replace(
+        ".super Ljava/lang/Object;\n",
+        ".super Ljava/lang/Object;\n.implements Landroid/media/AudioManager$OnModeChangedListener;\n",
+        1,
+    ).replace(
+        "# instance fields\n",
+        "# instance fields\n.field private mHyosAudioManager:Landroid/media/AudioManager;\n",
+        1,
+    )
+    return code + "\n" + Path(__file__).with_name("HyosCameraCallState.inc").read_text()
+
+
+def adapt_audio_tags(code):
+    return code.replace(
+        "Landroid/media/AudioAttributes$Builder;->semAddAudioTag(",
+        "Landroid/media/AudioAttributes$Builder;->addTag(",
+    )
+
+
+def adapt_performance_hints(code):
+    # HyperOS manages CPU and GPU clocks through its own power HAL.
+    return code.replace(
+        "Lcom/samsung/android/os/SemDvfsManager;",
+        f"L{APP}/HyosCameraPerformance;",
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apktool_tree", type=Path)
@@ -52,15 +170,23 @@ def main():
     )
     if count != 1:
         raise ValueError("expected Samsung carrier-video lookup in CallStateManager")
-    updates[call_state] = call_adapter.replace(
+    updates[call_state] = adapt_call_audio(call_adapter).replace(
         "Landroid/telephony/TelephonyManager;->semGetCallState(I)I",
         "Landroid/telephony/TelephonyManager;->getCallState(I)I",
     )
 
+    display_util, = root.glob(f"smali*/{APP}/util/Util.smali")
+    updates[display_util] = adapt_display(display_util.read_text())
+
     for file in root.glob("smali*/**/*.smali"):
         code = updates[file] if file in updates else file.read_text()
         methods = set(pattern.findall(code))
-        adapted = VERSION_READ.sub(replace_version, code).replace(user_id, android_user_id)
+        adapted = adapt_audio_tags(VERSION_READ.sub(replace_version, code)).replace(user_id, android_user_id)
+        adapted = adapt_performance_hints(adapted)
+        # Post-processing selects its storage paths for the user running this APK.
+        adapted = adapted.replace(
+            "Landroid/app/ActivityManager;->semGetCurrentUser()I", android_user_id
+        )
         adapted = adapted.replace(
             "->semGetWifiDisplayStatus()Landroid/hardware/display/SemWifiDisplayStatus;",
             "->getWifiDisplayStatus()Landroid/hardware/display/WifiDisplayStatus;",
@@ -90,7 +216,8 @@ def main():
     updates[loader] = code
     for file, code in updates.items():
         file.write_text(code)
-    shutil.copy2(Path(__file__).with_name("HyosCameraRegion.smali"), app.parent)
+    for name in ("HyosCameraRegion.smali", "HyosCameraPerformance.smali"):
+        shutil.copy2(Path(__file__).with_name(name), app.parent)
 
 
 if __name__ == "__main__":

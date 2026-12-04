@@ -118,12 +118,13 @@ The camera's Samsung feature readers use the r8s camera settings, and
 the region calls use the device locale. The version bridge reads the
 device's original Android API level and uses the r8s stock One UI 5.1
 value internally when the donor camera requires a known feature enum.
-The app uses Android's per-user, Wi-Fi display status and per-subscription
-call-state lookups. The standalone APK skips the Samsung carrier-video
-query because HyperOS lacks the Samsung telephony service. The app's
-separate audio-mode check and Android camera arbitration stay in place.
-Samsung microphone zoom is unavailable on the standalone path because
-HyperOS does not implement its audio-service command.
+The app uses the APK's Android user for post-processing paths and
+Android's Wi-Fi display status API. The standalone APK uses Android's
+audio-mode listener for call transitions without adding phone permissions.
+It keeps the HyperOS display profile and Android window sizing. Samsung
+microphone zoom is unavailable because HyperOS does not implement its
+audio-service command. The standalone APK leaves performance hints to the
+HyperOS power HAL.
 
 Native codec loading and Samsung framework calls still need on-device
 qualification. Confirm the activity stays open in logcat and that
