@@ -63,6 +63,20 @@ def main() -> None:
         registration,
         registration + f"\n\n    sput-object p0, {CONTROLLER}->r8sController:{CONTROLLER}",
     )
+
+    show_anchor = f"    iput-boolean v0, v1, {CONTROLLER}->mOnFingerDown:Z"
+    source = replace_once(
+        source, show_anchor,
+        show_anchor
+        + f"\n    iget-object v0, v1, {CONTROLLER}->mOverlay:{OVERLAY}"
+        + f"\n    invoke-static {{v0}}, Lcom/android/systemui/biometrics/R8sOpticalMask;->show({OVERLAY})V",
+    )
+    for entry in (".method public final onFingerUp(JIFFFFFJJZ)V\n    .locals 17",
+                  ".method public final hideUdfpsOverlay()V\n    .locals 15"):
+        source = replace_once(
+            source, entry,
+            entry + "\n\n    invoke-static {}, Lcom/android/systemui/biometrics/R8sOpticalMask;->hide()V",
+        )
     touch = (
         f".method public final onTouch(Landroid/view/View;{EVENT})Z\n"
         "    .locals 0\n\n"
@@ -77,6 +91,20 @@ def main() -> None:
                       f"    invoke-static {{p2}}, {CONTROLLER}->onR8sOpticalTouch({EVENT})V\n\n"
                       "    const/4 p0, 0x1"),
     )
+    manager = find_class(tree, "com/miui/keyguard/biometrics/fod/MiuiGxzwManager")
+    dim_layer = (
+        "    invoke-virtual {v2, v4}, Landroid/view/View;->setBackgroundColor(I)V\n\n"
+        "    iput-boolean v0, v1, "
+        "Lcom/miui/keyguard/biometrics/fod/MiuiGxzwOverlayView;->mShowed:Z"
+    )
+    # Keep the Xiaomi overlay lifecycle, but leave its donor-only dim view
+    # transparent. The r8s Samsung panel handles the pressed mask separately.
+    manager_source = replace_once(
+        manager.read_text(encoding="utf-8"),
+        dim_layer,
+        "    const/4 v4, 0x0\n\n" + dim_layer,
+    )
+    manager.write_text(manager_source, encoding="utf-8")
     controller.write_text(source + BRIDGE, encoding="utf-8")
     icon.write_text(icon_source, encoding="utf-8")
 

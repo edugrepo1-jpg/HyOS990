@@ -1,0 +1,1 @@
+/system_ext/priv-app/MiuiSystemUI/lib/arm64/libr8sopticalmask\.so u:object_r:system_file:s0

@@ -269,3 +269,49 @@ and r8s does not inherit it.
   advertised optical sensor 0. WindowManager showed `gxzw_touch` above
   the active `UdfpsControllerOverlay`. The Xiaomi window received the
   repeated down and up events and its touch handler consumed them.
+  Forwarding the MotionEvent through the existing controller restored
+  the HAL pointer calls and started optical captures on the device.
+  The captures still returned insufficient image quality and the
+  HAL did not create a template. The vendor display callback is absent
+  in this donor. Lineage and ColorOS both use Samsung graphics buffer
+  usage bit 34 for the optical illumination.
+  A narrow Gralloc4 correction allowed an isolated on-device buffer
+  allocation, lock and write with that bit. The candidate SystemUI
+  uses a white mask layer only during a validated optical press, and
+  the vendor lets the Goodix HAL observe the panel brightness before
+  sending its capture command.
+- 2026-12-04 — Compared the optical path with the ColorOS r8s backup and
+  the One UI 9 and One UI 8.5 ports. The ColorOS validation records
+  742 nits with EA8079 target 450, touch rectangle 440,2044–640,2244 and
+  the donor fingerprint dim layer disabled. One UI 9 commit
+  `67d8afa93f09` also uses a dedicated optical buffer. One UI 8.5
+  reuses Samsung's native optical UI and the SehLights backport.
+  Reapplying the ColorOS values and making HyperOS's HBM overlay
+  transparent improved the Goodix capture at high ordinary screen
+  brightness, but enrollment still stopped at native remaining 35.
+  SurfaceFlinger showed the white mask in DEVICE composition, and
+  Goodix still timed out waiting for actual mask brightness.
+  On the Lineage r8s vendor, the SLSI framebuffer path converts the
+  Composer layer marker 255 to the kernel fingerprint window state.
+  Match only the SystemUI-owned press layer on layer stack 0 and send
+  this marker at the Composer boundary. The binary patch is guarded by
+  the exact HyperOS ELF hash and original instructions. An ARM64
+  execution harness checked the expected marker and preserved the
+  original Z order for other UIDs, names, layer stacks and types.
+  On-device HWC reported Z=255 and the kernel logged 742 nits for
+  the calibrated high-brightness mask. The initial version sent that
+  marker on the white circle itself. The user saw the display brighten
+  without a visible circle, and enrollment still stopped.
+  The supplied OptiFix r8s v1.4 uses the same target 450 and disables
+  ColorOS's dim layer. Its optional FlashGuard uses 75% compensation
+  with a 100 px radius centered at 540,2144. The HyperOS candidate
+  sends the hardware marker on a separate small layer outside the
+  optical area and displays the white spot and compensation together
+  in one transaction. HyperOS SystemUI applies the OptiFix geometry
+  and opacity through its active Android optical session.
+  The second on-device test completed enrollment on the SM-G780F at
+  the Android-reported 4% ordinary brightness (2.1 nits). The user
+  confirmed the circle lit independently and unlocked the phone
+  with the newly enrolled print. The kernel showed the 742-nit
+  mask during presses. Android reported one template and two
+  successful authentications under SELinux enforcing.

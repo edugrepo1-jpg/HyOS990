@@ -6,6 +6,8 @@ set -Eeuo pipefail
 # HyperOS acquire events and Xiaomi fingerprint extension from the base HAL.
 bash "${HYOS_ROOT_DIR:?}/platforms/exynos990/port/vendor/LineageOS/fingerprint/apply.sh"
 
+bash "${HYOS_MODULE_DIR:?}/calibrate-optical-panel.sh" "$HYOS_PARTITION_DIR/etc/init/init.udfps.rc"
+
 sepolicy="$HYOS_PARTITION_DIR/etc/selinux"
 version=$(tr -d '[:space:]' < "$sepolicy/plat_sepolicy_vers.txt")
 version=${version//./_}
@@ -40,4 +42,14 @@ ro.hardware.fp.fod u:object_r:hyos_r8s_optical_fp_prop:s0 exact bool
 ro.hardware.fp.fod.c u:object_r:hyos_r8s_optical_fp_prop:s0 exact bool
 persist.vendor.sys.fp.fod.location.X_Y u:object_r:hyos_r8s_optical_fp_prop:s0 exact string
 persist.vendor.sys.fp.fod.size.width_height u:object_r:hyos_r8s_optical_fp_prop:s0 exact string
+EOF
+
+# Let the Goodix HAL wait for the kernel to confirm the optical mask is lit.
+cat >> "$vendor_policy" <<'EOF'
+(type sysfs_hyos_r8s_mask_brightness)
+(roletype object_r sysfs_hyos_r8s_mask_brightness)
+(typeattributeset fs_type (sysfs_hyos_r8s_mask_brightness))
+(typeattributeset sysfs_type (sysfs_hyos_r8s_mask_brightness))
+(allow hal_fingerprint_default sysfs_hyos_r8s_mask_brightness (file (read getattr open)))
+(genfscon sysfs "/devices/platform/panel_drv@0/lcd/panel/actual_mask_brightness" (u object_r sysfs_hyos_r8s_mask_brightness ((s0) (s0))))
 EOF
