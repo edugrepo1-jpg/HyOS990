@@ -1,0 +1,65 @@
+# Galaxy S20 FE Exynos (r8s, SM-G780F)
+
+Read the root AGENTS.md and keep device work under this directory. The r8s has
+its own vendor and boot firmware. The S20+ device layer is hardware-specific
+and r8s does not inherit it.
+
+## Sources and partition layout
+
+- HyOS990 base is `1fb97f7e3244d8c23509347227ed43e5ca416fef`, with the HyperOS
+  nezha donor and the Exynos platform modules.
+- The official r8s LineageOS 24.0 build from 2026-11-30 pins the device tree
+  `1dcaf8f41ff1d82f04bae1d932aff4c44ba4c273`, the common tree
+  `4d69724f7a54ec82dd1f1d87b7051eddd23e208d` and the Linux 4.19.325 kernel
+  `1a781d0331ae4bf4dea6d99be05af1df8c333310`.
+  The vendor ZIP is
+  [lineage-24.0-20261130-nightly-r8s-signed.zip](https://mirrorbits.lineageos.org/full/r8s/20261130/lineage-24.0-20261130-nightly-r8s-signed.zip).
+  SHA-256 is `b27e12466cc1e57e59cde99208847ecaa827b80794666fdcc0ac94e233fe5cd9`.
+- Lineage's verified `super_empty.img` describes a 9,437,184,000-byte physical
+  partition and a 9,432,989,696-byte group, with system, system_ext, product
+  and vendor. The staged profile keeps the ColorOS r8s group name for the HyOS
+  layout. The final eight-partition HyOS snapshot space budget needs checking.
+- Use the Lineage r8s boot header, ramdisk provenance and AVB templates. Keep
+  the Keymaster version and Samsung DT/DTBO selectors. The r8s DTBO intervals
+  are 0–1, 2–4 and 5–255. Check the Virtual A/B marker and the loader handoff.
+
+## ColorOS findings for the r8s port
+
+| Fix family | Treatment on HyOS |
+| --- | --- |
+| Kernel and boot (`501945a`, `98f53a6`, `0a38aee`, `28ce8b8`, `31bf4f6`) | Keep the hardware boot contract. Compare native/compat syscalls, reclaim, BTF and the OEMCrypto carve-out against the pinned Lineage tree. The tested ColorOS ramdisk is only a reference. |
+| UDFPS and touch (`54f371e`, `2ad913f`, `969da7e`, `fc7361d`, `373a0e4`) | Keep the factory calibration mount read-only, retain the r8s optical geometry and qualify vendor gralloc usage bit 34. Implement HBM, pointer state and screen-off enrollment with HyperOS and the r8s vendor. The S20+ QBT2000 HAL and sec_ts Y79A hook are for different hardware. |
+| Graphics and power (`43fee1c`, `0b4d398`, `19bc62d`, `4d2402e`, `020bfc3`, `d44a5e1`) | Reuse panel identity, native mode, the Samsung power hint lifecycle and the Sweep clock tables. Exercise HyperOS composer/allocator, thermal caps, boot, suspend and resume. ColorOS framework and shader APK edits require HyperOS-specific equivalents. |
+| Charging and gestures (`fb64e67`, `69a71be`, `13c16c9`, `d67d7c0`, `2eb12d1`) | Wired ChargeMax is in the kernel candidate. Validate offline charger/health start order and D2TW on r8s Zinitix/STM controllers. Leave the Lineage current and temperature thresholds in place during the first run. |
+| Radio, network and audio (`3548817`, `5f718e2`, `e4a6157`, `20e7f4c`) | Retest an incoming call followed by new carrier and VoIP calls. Compare HyOS's existing TeleService and A2DP fixes. Test Wi-Fi, Bluetooth, hotspot and camcorder microphone routing on the r8s vendor. |
+| Camera and NFC (`fa8d7d2`, `600ce7c`, `a38cd14`, `fcf96c2`, `787ac4a`) | Use Samsung physical IDs, lens switching and NFC tag polling as test cases. Oplus Camera APS and ColorOS NFC/SystemUI files are donor-specific. |
+| Play Store and DRM (`d0c7f76`, `8143362`, `1f7dad9`) | Check DataLoader library lookup and privapp grants and keep the official vendor components. Verify ARM32 dependencies and DRM independently. |
+| Recovery and OTA (`75682ab`, `b062601`, `3c1b9bd`, `10dc03c`) | Keep r8s boot/DTBO provenance checks and model guards. Use HyOS Virtual A/B, Android first-stage snapuserd and an r8s OrangeFox build for recovery. |
+| GM Hub, Flux and Duo | ColorOS donor implementations stay in their own port. Use their functional and regression tests if a corresponding HyperOS feature is added. |
+
+## Record
+
+- 2026-12-03 — Started the r8s device layer and a local evaluation tree at
+  `out/kernel/lineage-r8s`. Applied HyOS kernel patches 0001–0024, including the
+  Virtual A/B selector, KernelSU-Next Legacy at `e5f5ec998de8`, kexec and its
+  rollback diagnostics. Y79A patch 0025 targets a controller disabled on r8s.
+  Applied the GM ChargeMax V3 driver changes and its wireless detection guard.
+  Imported the Ragnarok Sweep r8s series through `973e0b2d0ca1` with the
+  matching CPU/GPU clock transitions, thermal behavior and Mali recovery.
+  Ragnarok's earlier temporary Valhalla profile was superseded by this series.
+- 2026-12-03 — Rebased the GM SuSFS 2.3.0 components onto Lineage as a local
+  evaluation commit. The plain candidate remains available independently.
+  Source and patch checks passed. Compilation, boot, suspend, charging,
+  filesystem behavior and OTA rollback still need verification. The SuSFS
+  components retain their original license in the evaluation tree.
+- 2026-12-03 — Ported the ColorOS madvise implementation, vmstat slot fix,
+  LZ4 zram default and modern BTF kinds. The Lineage kernel already registers
+  the videobuf2 wait queue before returning the streaming status. Static
+  checks confirmed native syscall slots 436, 440 and 441 and the unchanged
+  table size of 442. The two local kernel branches end at `309f285`
+  (Lineage plus GM) and `1bb5e56` (SuSFS evaluation).
+
+The shared builder still selects a platform-wide kernel. The staged profile
+stays outside the build list until the owner wires the r8s vendor catalog and
+allows a per-device kernel pin. Supply verified r8s AVB inputs and qualify the
+r8s OrangeFox handoff before making a flashable package.
