@@ -1170,6 +1170,7 @@ const char * const vmstat_text[] = {
 	"zero_page_alloc_total",
 	"zero_page_alloc_prezero",
 #endif
+	"", /* nr_indirectly_reclaimable */
 	"nr_kernel_misc_reclaimable",
 	"nr_unreclaimable_pages",
 
@@ -1737,6 +1738,10 @@ static int vmstat_show(struct seq_file *m, void *arg)
 {
 	unsigned long *l = arg;
 	unsigned long off = l - (unsigned long *)m->private;
+
+	/* Skip hidden vmstat items. */
+	if (*vmstat_text[off] == '\0')
+		return 0;
 
 	seq_puts(m, vmstat_text[off]);
 	seq_put_decimal_ull(m, " ", *l);
