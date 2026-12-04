@@ -28,7 +28,7 @@ overlay and does not use the temporary mount.
 | --- | --- | --- |
 | [Rust Launcher v1.4](https://gitlab.com/mods-center/HyperOS-Rust-Launcher-Mod/-/releases/v1.4) | MiuiHome 8.01.02.9258 ARM64 and its separately signed HyperLauncherExt 3.9 app. Enabled for the r8s. | Home and Recents worked. Switching the Dock setting and restarting Home changed the rendered dock. |
 | [iOS27 control center v1.1](https://gitlab.com/mods-center/iOS-Control-Center-HyperOS/-/releases/v1.1) | The HyperOS 4 plugin matches the donor version 18.3.2.57.0. Enabled for the r8s. | The redesigned panel rendered with the exact test APK mapped by SystemUI. |
-| [Screenshot v1.1](https://gitlab.com/mods-center/HyperOS-Screenshot-mod/-/releases/v1.1) | Editor 1.6.3.40, older than the donor 1.6.3.41 and installed update 1.6.3.47. | Test capture, share/edit and save on a clean test build. Check update precedence with the existing user package. |
+| [Screenshot v1.1](https://gitlab.com/mods-center/HyperOS-Screenshot-mod/-/releases/v1.1) | Editor 1.6.3.40, selected for the next clean r8s validation build. | Test capture, editing, sharing and saving. An existing 1.6.3.47 update took precedence in the device test. |
 
 The r8s modules stage exact APK paths from these three archives
 by SHA-256. The build tool signs the replacement system APKs
@@ -37,8 +37,9 @@ companion. The companion preloads as a normal data app. Each system APK
 has a separate build module.
 `HYOS_R8S_MOD_ARCHIVES` optionally points to a directory containing the
 supplied ZIPs. The pinned author releases are the default input source.
-The r8s build enables Launcher, its companion, and Control Center.
-Screenshot stays disabled pending hardware qualification.
+The r8s build enables Launcher, its companion, Control Center, and
+Screenshot. Launcher and Control Center passed temporary mount tests.
+Screenshot still needs functional qualification on a fresh install.
 
 ### SM-G780F hardware qualification
 
@@ -64,8 +65,8 @@ Screenshot stays disabled pending hardware qualification.
 - **Screenshot:** The mounted replacement matched the signed test APK.
   Package Manager expressly rejected 1.6.3.40 in favor of the existing
   1.6.3.47 update under `/data/app`. The installed update was preserved.
-  Test the modified editor on a clean product image, with the previous
-  data update absent, before enabling it.
+  The product image includes the editor for the next clean-build test.
+  It relies on Android's normal precedence for existing updates.
 
 ## Additional modules
 
@@ -76,9 +77,16 @@ reported API 102. Test scopes and results:
 
 - HyperIsland loaded into SystemUI. The HyperOS notification settings
   code logged `Bad user -1` with the module enabled and disabled.
-  The module was left disabled while its features remain unqualified.
+  The build preloads the signed v3.3.5 APK by 1812z as a removable app.
+  Its LSPosed scope is a manual opt-in pending testing with the
+  r8s cutout overlay and the replacement Control Center.
 - Fingerprint Cataloge loaded into SystemUI. The maintainer applied
   a visual change and verified fingerprint illumination and unlock.
+  The r8s build now preloads the original v1.3.0 APK by custombeta as
+  a removable app for personal, non-commercial use. Staging verifies
+  the release SHA-256 and preserves the APK signature. The app requires
+  an existing LSPosed-compatible API 101+ runtime and the SystemUI
+  scope must be enabled manually.
 - HyperLight loaded into Settings. The stock Rust launcher started in
   its own HyperOS runtime, but the native HyperLight library was not
   present in its memory maps. Restarting the launcher with root
@@ -96,6 +104,22 @@ reported API 102. Test scopes and results:
   plugin and launcher scopes independently of the Mods Center replacements.
 - [Fingerprint Cataloge v1.3.0](https://github.com/custombeta/fingerprint-cataloge/releases/tag/v1.3.0)
   adds fingerprint icons and animations through LSPosed API 101 or newer.
-  Its author permits credited sharing for personal non-commercial use.
-  Confirm that lockscreen and AOD animations coexist with the r8s optical
-  illumination path before enabling it.
+  Its [license](https://github.com/custombeta/fingerprint-cataloge/blob/main/LICENSE.md)
+  permits credited sharing for personal, non-commercial use.
+
+## App rollback for r8s validation
+
+From a workstation with ADB and Android SDK build tools:
+
+```sh
+bash devices/r8s/tools/app-rollback.sh status
+bash devices/r8s/tools/app-rollback.sh upgrade com.example.app ./base.apk
+bash devices/r8s/tools/app-rollback.sh rollback com.example.app
+```
+
+The upgrade command accepts split APKs after the base APK. It verifies
+that the target is an r8s, the package is already installed, and the
+input APKs identify that same package and pass signature verification.
+Android validates the update and creates the rollback record for an
+eligible update. The rollback may restore the app's data snapshot,
+including replacing changes made after the update.

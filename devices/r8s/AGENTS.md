@@ -39,6 +39,27 @@ and r8s does not inherit it.
 
 ## Record
 
+- 2026-12-04 — Prepared call volume and WhatsApp background delivery
+  for the next r8s build. Extracted the vendor from the installed
+  integration build's ZIP and verified its mixer and audio-policy
+  layout against the pinned LineageOS configuration. VoIP earpiece
+  playback now uses the r8s communication calibration. The speaker
+  voice-call curve raises its intermediate points by 3 dB and keeps
+  its original endpoints. The patch leaves media, headset and
+  microphone settings unchanged. Added a Doze allowlist entry for
+  `com.whatsapp`. Notification permission, channels and vendor
+  background rules still need to be checked on the handset if delivery
+  remains intermittent.
+
+- 2026-12-04 — Selected the pinned Mods Center Screenshot APK for the
+  next clean-image validation. Android retains normal precedence for
+  already-installed updates. Added signed, removable Fingerprint
+  Cataloge 1.3.0 and HyperIsland 3.3.5 preloads. Both stage without
+  re-signing and require manual activation in an existing compatible
+  runtime. Added a workstation tool for Android's native app rollback
+  using eligible updates. Verified APK hashes, the build module list
+  and rollback argument handling offline.
+
 - 2026-12-04 — Enabled Mods Center Rust Launcher v1.4 and its original
   HyperLauncherExt 3.9 companion. A full-directory test mount let the
   HyperOS runtime map the candidate's native libraries. The Dock
