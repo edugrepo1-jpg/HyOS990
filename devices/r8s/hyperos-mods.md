@@ -10,8 +10,16 @@ port module rebuilds `DevicesOverlay.apk` with a 60 px center and
 preserves its package, target and resource ID. It uses native pixels
 because the r8s has one panel resolution and changing the logical
 density does not move the lens. The rebuilt resource table was checked
-against the installed overlay. The camera and island still need visual
-confirmation on a build containing the patch.
+against the installed overlay.
+
+On 2026-12-04 the physical r8s booted with a separate temporary SystemUI
+overlay. KernelSU staged the file but HyperOS exposed a separate
+`/product/overlay` mount from `mi_ext`. Mounting the test layer over that
+directory let Android scan the APK. Package Manager accepted the
+standalone v3 signature after the auxiliary v4 file was removed. With
+both overlays enabled, the resource lookup resolved to 60.0 px from the
+test overlay. The permanent ROM change builds the existing product
+overlay and does not use the temporary mount.
 
 ## Mods Center candidate apps
 
@@ -34,6 +42,11 @@ Both candidate modules are disabled in the normal r8s build pending
 device qualification.
 
 ## Additional modules
+
+The official HyperIsland, HyperLight and Fingerprint Cataloge APKs
+passed SHA-256 and signature checks and installed on the r8s. That
+confirms package compatibility. Their framework hooks still need
+separate testing on this port.
 
 - [HyperIsland v3.3.5](https://github.com/1812z/HyperIsland/releases/tag/v3.3.5)
   is the closest verified match for “Better Hyper Island”. It extends
