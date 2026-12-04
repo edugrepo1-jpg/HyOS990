@@ -1,0 +1,146 @@
+name: r8s ROM
+on:
+  workflow_dispatch:
+    inputs:
+      boot_mode:
+        description: Boot path to package for SM-G780F
+        type: choice
+        options:
+          - loader
+          - shared
+        default: loader
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: r8s-rom
+  cancel-in-progress: false
+
+jobs:
+  rom:
+    if: github.repository == 'edugrepo1-jpg/HyOS990' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    env:
+      BOOT_MODE: ${{ inputs.boot_mode }}
+      LOADER_REPOSITORY: ${{ vars.HYOS_R8S_LOADER_REPOSITORY }}
+      LOADER_COMMIT: ${{ vars.HYOS_R8S_LOADER_COMMIT }}
+      HYOS_PROGRESS: 0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare runner disk and boot mode
+        run: |
+          case "$BOOT_MODE" in
+            loader)
+              if [[ ! $LOADER_REPOSITORY =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || ! $LOADER_COMMIT =~ ^[a-f0-9]{40}$ ]]; then
+                echo 'Set HYOS_R8S_LOADER_REPOSITORY and HYOS_R8S_LOADER_COMMIT for the r8s loader build.' >&2
+                exit 1
+              fi
+              HYOS_SBL_DIR="$RUNNER_TEMP/hyos-r8s-loader"
+              printf 'HYOS_SBL_DIR=%s\n' "$HYOS_SBL_DIR" >> "$GITHUB_ENV"
+              git init -q "$HYOS_SBL_DIR"
+              git -C "$HYOS_SBL_DIR" fetch --depth=1 "https://github.com/$LOADER_REPOSITORY.git" "$LOADER_COMMIT"
+              git -C "$HYOS_SBL_DIR" checkout --detach FETCH_HEAD
+              test "$(git -C "$HYOS_SBL_DIR" rev-parse HEAD)" = "$LOADER_COMMIT"
+              test -f "$HYOS_SBL_DIR/src/slots.c"
+              test -f "$HYOS_SBL_DIR/scripts/build.sh"
+              ;;
+            shared)
+              # The original Samsung boot path uses one kernel for both logical slots.
+              # The normal OTA publishing gate still requires a per-slot kernel.
+              slots='devices/r8s/port/system/Kernel slots for the ShitBootloader'
+              prism='devices/r8s/port/vendor/Xiaomi rescue partition on prism'
+              mkdir -p "$slots" "$prism"
+              printf 'ENABLED=false\n' > "$slots/module.conf"
+              printf 'ENABLED=false\n' > "$prism/module.conf"
+              ;;
+            *) exit 1 ;;
+          esac
+          sudo find /usr/local/lib/android /usr/share/swift /opt/ghc -xdev -depth -delete 2>/dev/null || true
+          sudo docker image prune -af || true
+          df -h "$GITHUB_WORKSPACE"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: r8s-gm-v5-kernel
+          path: out/kernel/out-lineage/r8s
+          github-token: ${{ github.token }}
+          run-id: 47236144237
+      - name: Verify the r8s kernel and check boot configuration
+        working-directory: out/kernel/out-lineage/r8s
+        run: |
+          sha256sum --check --strict SHA256SUMS
+          grep -Fx 'device=r8s' origin.txt
+          grep -Fx 'commit=1a781d0331ae4bf4dea6d99be05af1df8c333310' origin.txt
+          grep -Fx 'CONFIG_MODEL_R8S=y' build.config
+          grep -Fx 'CONFIG_KSU=y' build.config
+          grep -Fx 'CONFIG_KSU_SUSFS=y' build.config
+          grep -Fx 'CONFIG_DM_USER=y' build.config
+          grep -Fx 'CONFIG_DM_DEFAULT_KEY=y' build.config
+          grep -Fx 'CONFIG_EROFS_FS=y' build.config
+          grep -Fx 'CONFIG_F2FS_FS=y' build.config
+          perl -e '
+            open my $dtbo, "<:raw", "dtbo.img" or die $!;
+            read($dtbo, my $data, 32) == 32 or die "Truncated DTBO header";
+            my ($magic, undef, $header, $size, $count, $start) = unpack("N6", $data);
+            die "Unexpected DTBO layout" unless $magic == 0xd7b7ab1e && $header == 32 && $size == 32 && $count == 3;
+            seek $dtbo, $start, 0 or die $!;
+            my @expected = ([0, 1], [2, 4], [5, 255]);
+            for my $range (@expected) {
+                read($dtbo, $data, 32) == 32 or die "Truncated DTBO table";
+                my (undef, undef, undef, undef, $lo, $hi) = unpack("N6", $data);
+                die "Incorrect DTBO revision range" unless $lo == $range->[0] && $hi == $range->[1];
+            }
+            print "Verified SM-G780F DTBO revision ranges\n";
+          '
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/tools/kernel
+          key: r8s-kernel-tools-${{ runner.os }}-${{ hashFiles('scripts/dependencies.sh') }}
+          restore-keys: r8s-kernel-tools-${{ runner.os }}-
+      - name: Prepare HyOS build dependencies
+        run: |
+          if [[ ! -c /dev/fuse ]]; then sudo modprobe fuse; fi
+          test -c /dev/fuse
+          ./build.sh r8s deps
+      - name: Download and extract the pinned HyperOS and LineageOS firmware
+        run: |
+          scripts/downloader.sh hyperos download --config configs/hyperos.conf \
+            --version OS4.0.5.0.XPACNXM --catalog devices/r8s/hyperos-donor.json
+          scripts/extractor.sh hyperos extract --discard-archive
+          bash scripts/lineage_vendor.sh r8s
+          df -h "$GITHUB_WORKSPACE"
+      - name: Assemble and package the SM-G780F ROM
+        run: |
+          ./build.sh r8s base patches apps images package --fast --format zip
+          output=out/package/r8s-lineage
+          roms=("$output"/HyOS990_r8s_*.zip)
+          test "${#roms[@]}" = 1 && test -s "${roms[0]}"
+          rom="${roms[0]}"
+          unzip -tq "$rom"
+          listing=$(unzip -Z1 "$rom")
+          for entry in boot.img dtbo.img vbmeta.img dynamic_partitions_op_list hyos_build_info.txt; do
+            grep -Fx "$entry" <<< "$listing"
+          done
+          unzip -p "$rom" hyos_build_info.txt | grep -Fx 'device=r8s'
+          unzip -p "$rom" META-INF/com/google/android/updater-script | grep -F 'is_substring("G780F"'
+          (cd "$output" && sha256sum "${rom##*/}" > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hyos990-r8s-${{ inputs.boot_mode }}-rom
+          path: |
+            out/package/r8s-lineage/HyOS990_r8s_*.zip
+            out/package/r8s-lineage/SHA256SUMS
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: hyos990-r8s-rom-logs
+          path: out/logs/
+          if-no-files-found: ignore
+          retention-days: 7
