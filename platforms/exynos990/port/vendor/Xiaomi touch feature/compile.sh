@@ -18,8 +18,12 @@ for lib in libbinder_ndk.so liblog.so; do
     cp -- "$system_lib/$lib" "$HYOS_BUILD_DIR/link/"
 done
 binary="$HYOS_BUILD_DIR/vendor.xiaomi.hw.touchfeature-service.hyos990"
+defines=()
+if [[ ${HYOS_DEVICE:-} == r8s ]]; then
+    defines+=(-DHYOS_R8S_TOUCH)
+fi
 "$tc/aarch64-linux-android33-clang++" -std=c++17 -O2 -Wall -Wextra -fno-rtti -fno-exceptions \
-    -I "$binder/include_platform" -I "$binder/include_ndk" \
+    "${defines[@]}" -I "$binder/include_platform" -I "$binder/include_ndk" \
     "$ROOT/modules/exynos990/touchfeature/touchfeature_service.cpp" -static-libstdc++ \
     -Wl,--no-undefined -Wl,--build-id=sha1 "$HYOS_BUILD_DIR"/link/{libbinder_ndk,liblog}.so -o "$binary"
 required=$("$tc/llvm-readelf" --dyn-syms -W "$binary" | \

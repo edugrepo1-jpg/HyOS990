@@ -11,7 +11,7 @@
 //   5 getModeValues(touchId, mode) -> int[4]              12 registerCallback(touchId, binder, String)
 //   6 getTouchEvent() -> String                           13 unregisterCallback(touchId, binder, String)
 //   7 modeReset(touchId, mode) -> int                     14 setModePackageName(touchId, mode, String)
-// Booleans travel as int; every reply starts with the AIDL status header (readException).
+// Mode setters return 0 on success. Each reply starts with the AIDL status header (readException).
 //
 // The Xiaomi modes with an S20+ equivalent become commands of the Samsung sec_ts_univ driver,
 // written to /sys/class/sec/tsp/cmd and checked in cmd_status, as the LineageOS
@@ -46,11 +46,19 @@ static constexpr const char* kDescriptor = "vendor.xiaomi.hw.touchfeature.ITouch
 static constexpr const char* kInstance = "vendor.xiaomi.hw.touchfeature.ITouchFeature/default";
 static constexpr const char* kCmd = "/sys/class/sec/tsp/cmd";
 static constexpr const char* kStatus = "/sys/class/sec/tsp/cmd_status";
+static constexpr int kTouchSuccess = 0;
+static constexpr int kTouchFailure = 1;
+
+#ifdef HYOS_R8S_TOUCH
+static constexpr const char* kGameCommand = "set_game_mode";
+#else
+static constexpr const char* kGameCommand = "fix_active_mode";
+#endif
 
 struct ModeInfo { const char* command; int def, min, max; };
 // Modes with a driver command; everything else is stored only (0..1, default 0).
 static const std::map<int, ModeInfo> kModes = {
-    {0x00, {"fix_active_mode", 0, 0, 1}},   // TOUCH_GAME_MODE
+    {0x00, {kGameCommand, 0, 0, 1}},   // TOUCH_GAME_MODE
     {0x0e, {"aot_enable", 0, 0, 1}},        // TOUCH_DOUBLETAP_MODE
     {0x22, {"singletap_enable", 0, 0, 1}},  // TOUCH_SINGLETAP_MODE
     {0x28, {"glove_mode", 0, 0, 1}},        // TOUCH_GLOVE_MODE
@@ -142,25 +150,25 @@ static binder_status_t onTransact(AIBinder*, transaction_code_t code, const APar
                     binder_status_t st = okHeader(out);
                     return st != STATUS_OK ? st : AParcel_writeInt32Array(out, values, 4);
                 }
-                case 7: return replyInt(out, setValue(touchId, mode, mi.def) ? 1 : 0);
+                case 7: return replyInt(out, setValue(touchId, mode, mi.def) ? kTouchSuccess : kTouchFailure);
                 default: return replyString(out, std::to_string(cur));
             }
         }
         case 6: return replyString(out, "");  // getTouchEvent: no Xiaomi touch events here
-        case 8: {  // setModeLongValue(touchId, mode, length, int[]): edge/grip data, kept only
+        case 8: {  // setModeLongValue(touchId, mode, length, int[]): edge/grip mapping unavailable
             std::vector<int32_t> data;
             if (AParcel_readInt32(in, &touchId) != STATUS_OK || AParcel_readInt32(in, &mode) != STATUS_OK ||
                 AParcel_readInt32(in, &value) != STATUS_OK ||
                 AParcel_readInt32Array(in, &data, intArrayAllocator) != STATUS_OK)
                 return STATUS_BAD_VALUE;
-            LOG(ANDROID_LOG_DEBUG, "setModeLongValue(%d, 0x%x, %d values) kept", touchId, mode, value);
-            return replyInt(out, 1);
+            LOG(ANDROID_LOG_DEBUG, "setModeLongValue(%d, 0x%x, %d values) unsupported", touchId, mode, value);
+            return replyInt(out, kTouchFailure);
         }
         case 9: {
             if (AParcel_readInt32(in, &touchId) != STATUS_OK || AParcel_readInt32(in, &mode) != STATUS_OK ||
                 AParcel_readInt32(in, &value) != STATUS_OK)
                 return STATUS_BAD_VALUE;
-            return replyInt(out, setValue(touchId, mode, value) ? 1 : 0);
+            return replyInt(out, setValue(touchId, mode, value) ? kTouchSuccess : kTouchFailure);
         }
         case 11: {  // getModeWhiteList(touchId, int[] modes)
             std::vector<int32_t> modes;

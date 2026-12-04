@@ -108,3 +108,12 @@ sec_ts_fn.c`), written to `/sys/class/sec/tsp/cmd` and checked in `cmd_result`, 
   `set_scan_rate`); the result is checked in `cmd_status`. Other modes, `setModeLongValue` (edge
   data), package names and callbacks are accepted and kept without driver effect.
   `getModeValues` returns {cur, default, max, min} (assumed order).
+
+### HyperOS AIDL status and r8s controller
+
+The Android 17 `ITouchFeature` client expects zero from AIDL transactions 7,
+8 and 9 on success. The HAL follows that convention when a mode is set or
+reset, and reports a nonzero result when a command fails or edge/grip mapping
+is unavailable. On SM-G780F builds game mode uses
+`set_game_mode`, supported by Zinitix ZT7650 and STM FTS5CU56A. Glove mode
+continues to use the driver's `glove_mode` command.
