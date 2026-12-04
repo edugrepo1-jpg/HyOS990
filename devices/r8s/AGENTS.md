@@ -178,3 +178,13 @@ and r8s does not inherit it.
   `9aec20e07577c5c373a5ce6eb1eed5a18abb0f16585fc8d5ad3780a00427c0fe`.
   This is the shared-boot integration package. Hardware boot, OrangeFox
   compatibility and the production OTA path still require validation.
+- 2026-12-04 — OrangeFox installed all eight images and the original ZIP's
+  boot, DTBO and vbmeta matched the device readback. The first Android boot
+  returned to recovery after `apexd` failed to activate compressed APEXes
+  and init could not start the Conscrypt BoringSSL self-test. On the r8s
+  Lineage vendor, the new device module installs the signed `original_apex`
+  from each CAPEX before building `system.img`. It verifies archive
+  integrity and identical public keys before replacing any container.
+  ServerHive rebuilt `system.img` with all 24 originals. OrangeFox applied
+  that image to `system_a`, and its size and SHA-256 matched the server
+  image. The APEX self-test remains enabled.
