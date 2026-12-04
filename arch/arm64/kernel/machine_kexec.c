@@ -26,6 +26,74 @@
 
 #include "cpu-reset.h"
 
+/*
+ * HyOS990 kexec progress (ShitBootloader diagnosis, 27/11/2026). On the LineageOS kernel the old kernel
+ * spins in queued_spin_lock_slowpath after "Bye!" and never reaches the purgatory, so the steps of
+ * machine_kexec and the last contended spinlock (address, value with the Samsung owner byte, three
+ * return addresses) go to the last 128 bytes of the ramoops region in DRAM, which survives the
+ * watchdog reset. That region is RAM in the linear map, where arm64 ioremap() refuses to map
+ * (it returns NULL), so the record is written through the linear address and cleaned to the
+ * point of coherency after every write. The next boot prints them (init/main.c) and clears them. Nothing is written
+ * outside kexec.
+ */
+#define HYOS_KEXEC_PROGRESS_PHYS (0xeb308000UL + 0x8000UL - 128)
+#define HYOS_KEXEC_PROGRESS_MAGIC 0x32584b48 /* "HKX2" */
+
+struct hyos_kexec_progress {
+	u32 magic;
+	u32 step;
+	u64 lock;
+	u64 val;
+	u64 caller[3];
+};
+
+static struct hyos_kexec_progress *hyos_kexec_progress;
+bool hyos_kexec_watch_locks;
+
+static int __init hyos_kexec_progress_map(void)
+{
+	if (pfn_valid(__phys_to_pfn(HYOS_KEXEC_PROGRESS_PHYS)))
+		hyos_kexec_progress = phys_to_virt(HYOS_KEXEC_PROGRESS_PHYS);
+	pr_info("HyOS990 kexec progress record: %px (pfn_valid %d)\n", hyos_kexec_progress,
+		pfn_valid(__phys_to_pfn(HYOS_KEXEC_PROGRESS_PHYS)));
+	return 0;
+}
+late_initcall(hyos_kexec_progress_map);
+
+static atomic_t hyos_kexec_lock_printed;
+
+/*
+ * The steps and the first contended lock are also printed: the kernel log of a hung kernel reaches
+ * the Samsung reset summary (/proc/reset_summary, "End of Kmsg"), which survives the watchdog.
+ */
+static void hyos_kexec_mark(u32 step)
+{
+	pr_emerg("HyOS990 kexec step %u\n", step);
+	if (!hyos_kexec_progress)
+		return;
+	WRITE_ONCE(hyos_kexec_progress->step, step);
+	WRITE_ONCE(hyos_kexec_progress->magic, HYOS_KEXEC_PROGRESS_MAGIC);
+	__flush_dcache_area(hyos_kexec_progress, sizeof(*hyos_kexec_progress));
+}
+
+/* Called from queued_spin_lock_slowpath while hyos_kexec_watch_locks is set. */
+void notrace hyos_kexec_lock_note(void *lock, u32 val, unsigned long a0, unsigned long a1,
+				  unsigned long a2)
+{
+	if (hyos_kexec_progress) {
+		WRITE_ONCE(hyos_kexec_progress->lock, (u64)(unsigned long)lock);
+		WRITE_ONCE(hyos_kexec_progress->val, val);
+		WRITE_ONCE(hyos_kexec_progress->caller[0], a0);
+		WRITE_ONCE(hyos_kexec_progress->caller[1], a1);
+		WRITE_ONCE(hyos_kexec_progress->caller[2], a2);
+		WRITE_ONCE(hyos_kexec_progress->step, READ_ONCE(hyos_kexec_progress->step) | 0x100);
+		__flush_dcache_area(hyos_kexec_progress, sizeof(*hyos_kexec_progress));
+	}
+	if (!atomic_xchg(&hyos_kexec_lock_printed, 1))
+		pr_emerg("HyOS990 kexec lock %px val 0x%x: %pS < %pS < %pS\n", lock, val, (void *)a0,
+			 (void *)a1, (void *)a2);
+}
+
 /* Global variables for the arm64_relocate_new_kernel routine. */
 extern const unsigned char arm64_relocate_new_kernel[];
 extern const unsigned long arm64_relocate_new_kernel_size;
@@ -154,6 +222,10 @@ void machine_kexec(struct kimage *kimage)
 	/*
 	 * New cpus may have become stuck_in_kernel after we loaded the image.
 	 */
+	if (!in_kexec_crash) {
+		hyos_kexec_mark(1);
+		WRITE_ONCE(hyos_kexec_watch_locks, true);
+	}
 	BUG_ON(!in_kexec_crash && (stuck_cpus || (num_online_cpus() > 1)));
 	WARN(in_kexec_crash && (stuck_cpus || smp_crash_stop_failed()),
 		"Some CPUs may be stale, kdump will be unreliable.\n");
@@ -195,6 +267,7 @@ void machine_kexec(struct kimage *kimage)
 			     (uintptr_t)reboot_code_buffer +
 			     arm64_relocate_new_kernel_size);
 
+	hyos_kexec_mark(3);
 	/* Flush the kimage list and its buffers. */
 	kexec_list_flush(kimage);
 
@@ -202,9 +275,12 @@ void machine_kexec(struct kimage *kimage)
 	if ((kimage != kexec_crash_image) && (kimage->head & IND_DONE))
 		kexec_segment_flush(kimage);
 
+	hyos_kexec_mark(4);
 	pr_info("Bye!\n");
+	hyos_kexec_mark(5);
 
 	local_daif_mask();
+	hyos_kexec_mark(6);
 
 	/*
 	 * cpu_soft_restart will shutdown the MMU, disable data caches, then
@@ -215,7 +291,21 @@ void machine_kexec(struct kimage *kimage)
 	 * relocation is complete.
 	 */
 
-	cpu_soft_restart(reboot_code_buffer_phys, kimage->head, kimage->start, 0);
+	/*
+	 * HyOS990: cpu_soft_restart() (cpu-reset.h) open-coded with two more marks: 7 (+0x10 when it asks
+	 * EL2 for the soft restart) before the identity map is installed, 8 right before the call to the
+	 * physical copy of __cpu_soft_restart.
+	 */
+	{
+		typeof(__cpu_soft_restart) *restart;
+		unsigned long el2_switch = !is_kernel_in_hyp_mode() && is_hyp_mode_available();
+
+		restart = (void *)__pa_function(__cpu_soft_restart);
+		hyos_kexec_mark(7 | (el2_switch ? 0x10 : 0));
+		cpu_install_idmap();
+		hyos_kexec_mark(8);
+		restart(el2_switch, reboot_code_buffer_phys, kimage->head, kimage->start, 0);
+	}
 
 	BUG(); /* Should never get here. */
 }

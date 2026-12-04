@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0
+# HyOS990: drivers da Xiaomi usados pelo HyperOS (origem: MiCode/Xiaomi_Kernel_OpenSource).
+menu "Drivers da Xiaomi (HyperOS)"
+
+source "drivers/xiaomi/hypsys_netlink/Kconfig"
+source "drivers/xiaomi/millet/Kconfig"
+
+endmenu

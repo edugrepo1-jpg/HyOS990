@@ -7,6 +7,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/init.h>
 #include <linux/delay.h>
 #include <linux/pm.h>
 #include <linux/io.h>
@@ -34,6 +35,12 @@
 
 #include <linux/sec_debug.h>
 #include <linux/string.h>
+
+/* HyOS990: this kernel was started by the ShitBootloader loader (kexec, sbl.kexec=1). */
+static bool hyos_sbl_boot(void)
+{
+	return strstr(saved_command_line, "sbl.kexec=1") != NULL;
+}
 
 #undef MODULE_PARAM_PREFIX
 #define MODULE_PARAM_PREFIX "sec_debug."
@@ -315,6 +322,27 @@ static void sec_power_off(void)
 static void sec_reboot(enum reboot_mode reboot_mode, const char *cmd)
 {
 	local_irq_disable();
+
+	/*
+	 * HyOS990: bootloader/fastboot requests (init failures, critical services and
+	 * the boot timer) go to recovery, with or without a reason after a comma;
+	 * recovery with a reason becomes plain recovery. Download, upload and the other
+	 * commands are kept.
+	 * With the ShitBootloader loader (this kernel started by its kexec, sbl.kexec=1;
+	 * 02/12/2026) these automatic failures restart normally instead: the loader counts
+	 * the failed boot and rolls back the slot or the kernel; a plain "recovery" (a user
+	 * or app request) still goes to recovery.
+	 */
+	if (cmd && (!strcmp(cmd, "bootloader") || !strncmp(cmd, "bootloader,", 11) ||
+		    !strcmp(cmd, "fastboot") || !strncmp(cmd, "fastboot,", 9) ||
+		    !strcmp(cmd, "bl") || !strncmp(cmd, "bl,", 3) ||
+		    !strcmp(cmd, "fb") || !strncmp(cmd, "fb,", 3))) {
+		pr_emerg("HyOS990: destino de reboot %s -> %s\n", cmd, hyos_sbl_boot() ? "normal (ShitBootloader)" : "recovery");
+		cmd = hyos_sbl_boot() ? NULL : "recovery";
+	} else if (cmd && !strncmp(cmd, "recovery,", 9)) {
+		pr_emerg("HyOS990: destino de reboot %s -> %s\n", cmd, hyos_sbl_boot() ? "normal (ShitBootloader)" : "recovery");
+		cmd = hyos_sbl_boot() ? NULL : "recovery";
+	}
 
 	pr_emerg("%s (%d, %s)\n", __func__, reboot_mode, cmd ? cmd : "(null)");
 

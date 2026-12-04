@@ -317,6 +317,12 @@ static __always_inline u32  __pv_wait_head_or_lock(struct qspinlock *lock,
  * contended             :    (*,x,y) +--> (*,0,0) ---> (*,0,1) -'  :
  *   queue               :         ^--'                             :
  */
+#ifdef CONFIG_ARM64
+/* HyOS990 kexec diagnosis (arch/arm64/kernel/machine_kexec.c, patch 0015). */
+extern bool hyos_kexec_watch_locks;
+void hyos_kexec_lock_note(void *lock, u32 val, unsigned long a0, unsigned long a1, unsigned long a2);
+#endif
+
 void queued_spin_lock_slowpath(struct qspinlock *lock, u32 val)
 {
 	struct mcs_spinlock *prev, *next, *node;
@@ -327,6 +333,12 @@ void queued_spin_lock_slowpath(struct qspinlock *lock, u32 val)
 #endif
 
 	BUILD_BUG_ON(CONFIG_NR_CPUS >= (1U << _Q_TAIL_CPU_BITS));
+#ifdef CONFIG_ARM64
+	if (unlikely(READ_ONCE(hyos_kexec_watch_locks)))
+		hyos_kexec_lock_note(lock, atomic_read(&lock->val), _RET_IP_,
+				     (unsigned long)__builtin_return_address(1),
+				     (unsigned long)__builtin_return_address(2));
+#endif
 
 	if (pv_enabled())
 		goto pv_queue;

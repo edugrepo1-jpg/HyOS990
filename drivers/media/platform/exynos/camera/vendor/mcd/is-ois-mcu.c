@@ -2802,6 +2802,14 @@ static int __init ois_mcu_probe(struct platform_device *pdev)
 	struct is_vender_specific *specific;
 
 	core = (struct is_core *)dev_get_drvdata(is_dev);
+	/*
+	 * HyOS990: the camera core may not have probed (seen in a kernel started by the ShitBootloader
+	 * kexec), leaving core or its vendor data NULL; the probe below dereferenced it.
+	 */
+	if (!core || !core->vender.private_data) {
+		err("camera core not ready, OIS MCU not probed");
+		return -ENODEV;
+	}
 
 	dnode = pdev->dev.of_node;
 

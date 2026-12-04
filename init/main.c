@@ -570,6 +570,10 @@ static void __init mm_init(void)
 	pti_init();
 }
 
+#ifdef CONFIG_ARM64
+void hyos_kexec_checkpoint(unsigned int stage); /* arch/arm64/kernel/setup.c */
+#endif
+
 asmlinkage __visible void __init start_kernel(void)
 {
 	char *command_line;
@@ -593,6 +597,9 @@ asmlinkage __visible void __init start_kernel(void)
 	page_address_init();
 	pr_notice("%s", linux_banner);
 	setup_arch(&command_line);
+#ifdef CONFIG_ARM64
+	hyos_kexec_checkpoint(4);
+#endif
 	mm_init_cpumask(&init_mm);
 	setup_command_line(command_line);
 	setup_nr_cpu_ids();
@@ -706,6 +713,9 @@ asmlinkage __visible void __init start_kernel(void)
 	 * this. But we do want output early, in case something goes wrong.
 	 */
 	console_init();
+#ifdef CONFIG_ARM64
+	hyos_kexec_checkpoint(5);
+#endif
 	if (panic_later)
 		panic("Too many boot %s vars at `%s'", panic_later,
 		      panic_param);
@@ -949,6 +959,128 @@ static inline void do_trace_initcall_finish(initcall_t fn, int ret)
 }
 #endif /* !TRACEPOINTS_ENABLED */
 
+/*
+ * HyOS990 kexec diagnosis, stage 128 ("HYOS" + 0x80 in x1 at entry, from the ShitBootloader
+ * purgatory): before each initcall, the low 32 bits of its address go to the PMU INFORM3 register
+ * (0x15860000 + 0x80c, alive domain). It survives the watchdog reset and S-Boot prints it
+ * ("show_reset_reason_rawdata ... inform3"), so the System.map names the initcall that hung.
+ */
+extern u64 hyos_kexec_diag;
+
+/*
+ * Also on every kernel started by the ShitBootloader kexec ("sbl.kexec=1" on its command line),
+ * without the diagnostic file. A direct boot by S-Boot never touches INFORM3. The decision is
+ * taken once, from saved_command_line, which outlives the init memory.
+ */
+static bool hyos_kexec_trace_enabled(void)
+{
+	static int enabled = -1;
+
+	if (enabled < 0)
+		enabled = hyos_kexec_diag == 0x48594f5300000080ULL ||
+			  strstr(saved_command_line, "sbl.kexec=1") != NULL;
+	return enabled;
+}
+
+/*
+ * S-Boot rewrites INFORM3 after the watchdog reset (DFD software reset), so the trace also goes
+ * to DRAM, which survives it: the last 64 bytes of the ramoops region (0xeb308000, 32 KiB: the
+ * tail of the pmsg zone, user-space data a kexec'd kernel never reaches). Written uncached before
+ * each initcall; the next normal boot prints it with the symbol name (same Image) and clears it.
+ */
+#define HYOS_KEXEC_TRACE_PHYS (0xeb308000UL + 0x8000UL - 64)
+#define HYOS_KEXEC_TRACE_MAGIC 0x31584b48 /* "HKX1" */
+
+struct hyos_kexec_trace {
+	u32 magic;
+	u32 count;
+	u64 fn;
+};
+
+/*
+ * HyOS990 kexec progress of the previous (old) kernel, written by machine_kexec (patch 0015) 128 bytes
+ * before the end of the ramoops region: last step (1 entry, 3 code copied, 4 before "Bye!", 5 after it,
+ * 6 interrupts masked, 7 (+0x10: EL2 soft restart) before the identity map, 8 before the jump to
+ * the physical __cpu_soft_restart; bit 8 = a contended spinlock was noted) and that lock.
+ */
+#define HYOS_KEXEC_PROGRESS_PHYS (0xeb308000UL + 0x8000UL - 128)
+#define HYOS_KEXEC_PROGRESS_MAGIC 0x32584b48 /* "HKX2" */
+
+/*
+ * The ramoops region is RAM in the linear map: arm64 ioremap() refuses RAM (it returns NULL), which
+ * silently disabled this trace until patch 0015. Use the linear address and clean/invalidate the
+ * cache lines around each access, so the record reaches DRAM before a watchdog reset and is read
+ * from DRAM after it.
+ */
+static void *hyos_kexec_ram(phys_addr_t phys)
+{
+	return pfn_valid(__phys_to_pfn(phys)) ? phys_to_virt(phys) : NULL;
+}
+
+static void hyos_kexec_progress_report(void)
+{
+	u64 *p = hyos_kexec_ram(HYOS_KEXEC_PROGRESS_PHYS);
+	u32 *w = (u32 *)p;
+
+	if (!p)
+		return;
+	__inval_dcache_area(p, 56);
+	if (READ_ONCE(w[0]) == HYOS_KEXEC_PROGRESS_MAGIC) {
+		pr_emerg("HyOS990 kexec progress: previous kernel stopped at step 0x%x; lock %px (%pS) val 0x%llx; callers %pS < %pS < %pS (0x%llx 0x%llx 0x%llx)\n",
+			 READ_ONCE(w[1]), (void *)(unsigned long)p[1], (void *)(unsigned long)p[1], p[2],
+			 (void *)(unsigned long)p[3], (void *)(unsigned long)p[4], (void *)(unsigned long)p[5],
+			 p[3], p[4], p[5]);
+		WRITE_ONCE(w[0], 0);
+		__flush_dcache_area(p, 56);
+	}
+}
+
+static void hyos_kexec_trace_report(void)
+{
+	struct hyos_kexec_trace *trace = hyos_kexec_ram(HYOS_KEXEC_TRACE_PHYS);
+
+	if (trace) {
+		__inval_dcache_area(trace, sizeof(*trace));
+		if (READ_ONCE(trace->magic) == HYOS_KEXEC_TRACE_MAGIC) {
+			u64 fn = READ_ONCE(trace->fn);
+
+			pr_emerg("HyOS990 kexec trace: previous kexec'd kernel stopped in initcall #%u %pS (0x%llx)\n",
+				 READ_ONCE(trace->count), (void *)(unsigned long)fn, fn);
+			WRITE_ONCE(trace->magic, 0);
+			__flush_dcache_area(trace, sizeof(*trace));
+		}
+	}
+	hyos_kexec_progress_report();
+}
+
+static void hyos_kexec_trace_initcall(initcall_t fn)
+{
+	static void __iomem *inform3;
+	static struct hyos_kexec_trace *trace;
+	static u32 count;
+	static bool reported;
+
+	if (!hyos_kexec_trace_enabled()) {
+		if (!reported) {
+			reported = true;
+			hyos_kexec_trace_report();
+		}
+		return;
+	}
+	if (!inform3)
+		inform3 = ioremap(0x15860000 + 0x80c, 4);
+	if (inform3)
+		writel((u32)(unsigned long)fn, inform3);
+	if (!trace)
+		trace = hyos_kexec_ram(HYOS_KEXEC_TRACE_PHYS);
+	if (trace) {
+		WRITE_ONCE(trace->fn, (u64)(unsigned long)fn);
+		WRITE_ONCE(trace->count, ++count);
+		WRITE_ONCE(trace->magic, HYOS_KEXEC_TRACE_MAGIC);
+		__flush_dcache_area(trace, sizeof(*trace));
+	}
+}
+
 int __init_or_module do_one_initcall(initcall_t fn)
 {
 	int count = preempt_count();
@@ -957,6 +1089,7 @@ int __init_or_module do_one_initcall(initcall_t fn)
 
 	if (initcall_blacklisted(fn))
 		return -EPERM;
+	hyos_kexec_trace_initcall(fn);
 
 	do_trace_initcall_start(fn);
 #ifdef CONFIG_SEC_BOOTSTAT
@@ -1150,11 +1283,16 @@ static inline void mark_readonly(void)
 extern void gpio_dvs_check_initgpio(void);
 #endif
 
+extern void __init hyos_ab_select(void);
+
 static int __ref kernel_init(void *unused)
 {
 	int ret;
 
 	kernel_init_freeable();
+#ifdef CONFIG_ARM64
+	hyos_kexec_checkpoint(6);
+#endif
 #ifdef CONFIG_SEC_GPIO_DVS
 	/************************ Caution !!! ****************************/
 	/* This function must be located in appropriate INIT position
@@ -1166,6 +1304,8 @@ static int __ref kernel_init(void *unused)
 #endif /* CONFIG_SEC_GPIO_DVS */
 	/* need to finish all async __init code before freeing the memory */
 	async_synchronize_full();
+	/* HyOS990: A/B slot from misc, before init reads the command line (hyos.ab=1 only). */
+	hyos_ab_select();
 	ftrace_free_init_mem();
 	jump_label_invalidate_initmem();
 	free_initmem();
@@ -1213,6 +1353,10 @@ static int __ref kernel_init(void *unused)
 	      "See Linux Documentation/admin-guide/init.rst for guidance.");
 }
 
+#ifdef CONFIG_SEC_DEBUG_LAST_KMSG
+extern void __init hyos_boot_watchdog_start(void);
+#endif
+
 static noinline void __init kernel_init_freeable(void)
 {
 	/*
@@ -1233,6 +1377,11 @@ static noinline void __init kernel_init_freeable(void)
 	smp_prepare_cpus(setup_max_cpus);
 
 	workqueue_init();
+
+#ifdef CONFIG_SEC_DEBUG_LAST_KMSG
+	/* HyOS990: temporizador independente do init e dos serviços Android. */
+	hyos_boot_watchdog_start();
+#endif
 
 	init_mm_internals();
 

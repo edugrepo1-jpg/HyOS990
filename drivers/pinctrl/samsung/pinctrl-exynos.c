@@ -331,13 +331,6 @@ int exynos_eint_gpio_init(struct samsung_pinctrl_drv_data *d)
 		return -EINVAL;
 	}
 
-	ret = devm_request_irq(dev, d->irq, exynos_eint_gpio_irq,
-					0, dev_name(dev), d);
-	if (ret) {
-		dev_err(dev, "irq request failed\n");
-		return -ENXIO;
-	}
-
 	bank = d->pin_banks;
 	for (i = 0; i < d->nr_banks; ++i, ++bank) {
 		if (bank->eint_type != EINT_TYPE_GPIO)
@@ -360,9 +353,29 @@ int exynos_eint_gpio_init(struct samsung_pinctrl_drv_data *d)
 
 		bank->irq_chip = &exynos_gpio_irq_chip;
 
+		/*
+		 * HyOS990: start with every EINT of the bank masked and not pending; a driver unmasks
+		 * its own when it requests the IRQ. A kernel started by kexec (ShitBootloader loader)
+		 * inherits the previous kernel's unmasked EINTs, and one firing before the domains
+		 * below existed dereferenced a NULL irq_domain in exynos_eint_gpio_irq (01/12/2026).
+		 */
+		writel(GENMASK(bank->nr_pins - 1, 0), bank->eint_base +
+		       exynos_gpio_irq_chip.eint_mask + bank->eint_offset);
+		writel(GENMASK(bank->nr_pins - 1, 0), bank->eint_base +
+		       exynos_gpio_irq_chip.eint_pend + bank->eint_offset);
+
 		/* There is no filter selection register except for alive block */
 		/* Except for alive block, digital filter is default setting */
 		exynos_eint_flt_config(EXYNOS_EINT_FLTCON_EN, 0, 0, d, bank);
+	}
+
+	/* HyOS990: the shared handler only after every bank has its domain (see above). */
+	ret = devm_request_irq(dev, d->irq, exynos_eint_gpio_irq,
+					0, dev_name(dev), d);
+	if (ret) {
+		dev_err(dev, "irq request failed\n");
+		ret = -ENXIO;
+		goto err_domains;
 	}
 
 	return 0;

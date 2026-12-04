@@ -2,6 +2,24 @@
 #include "pmucal_rae.h"
 #include "pmucal_powermode.h"
 #include <soc/samsung/exynos-debug.h>
+#include <linux/init.h>
+#include <linux/string.h>
+
+/*
+ * HyOS990 (ShitBootloader, 28/11/2026): a kernel started by the ShitBootloader kexec (sbl.kexec=1
+ * on its command line) runs after a Samsung kernel that already applied the lpm_init defaults. In
+ * that state reading the CMU HCHGEN registers of lpm_init (offset 0x840, BUS0 first) is a
+ * synchronous external abort (ESR 0x96000010, far in pmucal_rae_write), seen with the 0016 trap;
+ * die() then hung on die_lock until the watchdog. Skip the sequence on such boots only.
+ */
+static bool hyos_sbl_kexec __initdata;
+
+static int __init hyos_sbl_kexec_param(char *arg)
+{
+	hyos_sbl_kexec = arg && !strcmp(arg, "1");
+	return 0;
+}
+early_param("sbl.kexec", hyos_sbl_kexec_param);
 
 unsigned int pmucal_sys_powermode[NUM_SYS_POWERDOWN] = {0xffffffff, };
 
@@ -241,6 +259,11 @@ int __init pmucal_system_init(void)
 	}
 
 	/* do default settings for PMU */
+	if (hyos_sbl_kexec) {
+		pr_info("%s %s: kexec boot (sbl.kexec=1), lpm_init defaults kept from the previous kernel\n",
+			PMUCAL_PREFIX, __func__);
+		goto out;
+	}
 	ret = pmucal_rae_handle_seq(pmucal_lpm_init, pmucal_lpm_init_size);
 	if (ret) {
 		pr_err("%s %s: error on handling lpm_init sequence.\n",

@@ -106,6 +106,23 @@ static struct resource mem_res[] = {
  */
 u64 __cacheline_aligned boot_args[4];
 
+/*
+ * HyOS990 kexec diagnosis: x1 at kernel entry (see head.S). hyos_kexec_checkpoint(stage) asks the
+ * firmware for a software reset when the ShitBootloader purgatory asked for that stage.
+ */
+u64 __cacheline_aligned hyos_kexec_diag;
+
+void hyos_kexec_checkpoint(unsigned int stage)
+{
+	register unsigned long x0 asm("x0") = 0x84000009; /* PSCI SYSTEM_RESET */
+
+	if (hyos_kexec_diag != (0x48594f5300000000ULL | stage))
+		return;
+	asm volatile("hvc #0" : "+r"(x0) : : "x1", "x2", "x3", "memory");
+	for (;;)
+		cpu_relax();
+}
+
 void __init smp_setup_processor_id(void)
 {
 	u64 mpidr = read_cpuid_mpidr() & MPIDR_HWID_BITMASK;

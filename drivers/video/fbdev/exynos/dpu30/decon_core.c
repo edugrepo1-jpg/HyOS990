@@ -57,6 +57,7 @@
 #endif
 
 #include "../../../../iommu/exynos-iommu.h"
+#include <linux/kexec.h>
 
 #define DECON_4K_RESOLUTION_WIDTH  1440
 #if CONFIG_MODEL_C2S
@@ -5944,6 +5945,30 @@ static void decon_shutdown(struct platform_device *pdev)
 {
 	struct decon_device *decon = platform_get_drvdata(pdev);
 	struct fb_info *fbinfo = decon->win[decon->dt.dft_win]->fbinfo;
+
+#if IS_ENABLED(CONFIG_HYOS_LOADER)
+	/*
+	 * HyOS990 loader kernel: the real kernel started by kexec only uses the panel when it finds it
+	 * initialized by the "bootloader" (reset and disp-det high, panel_drv_set_gpios); otherwise it
+	 * marks the panel unused and the screen stays black (01/12/2026). Stop the DECON and DPP DMA,
+	 * whose IOMMU tables kexec overwrites, and keep DSIM and the command mode panel on; the panel
+	 * keeps showing its last frame and the real kernel re-initializes the DECON.
+	 */
+	if (kexec_in_progress && decon->dt.out_type == DECON_OUT_DSI) {
+		struct decon_mode_info psr;
+
+		/* An idle command mode DECON is in hibernation (DECON_STATE_HIBER): wake it first. */
+		decon_hiber_block_exit(decon);
+		if (IS_DECON_ON_STATE(decon)) {
+			decon_to_psr_info(decon, &psr);
+			if (decon_reg_stop(decon->id, decon->dt.out_idx[0], &psr, true, decon->lcd_info->fps) < 0)
+				decon_warn("%s: DECON did not stop\n", __func__);
+			decon_dpp_stop(decon, false);
+		}
+		decon_info("%s: kexec, DECON stopped, DSIM and panel kept on\n", __func__);
+		return;
+	}
+#endif
 
 #if defined(CONFIG_EXYNOS_READ_ESD_SOLUTION)
 	mutex_lock(&decon->esd.lock);

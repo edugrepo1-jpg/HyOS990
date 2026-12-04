@@ -104,6 +104,25 @@ pe_header:
 
 	__INIT
 
+/*
+ * HyOS990 kexec diagnosis: when the ShitBootloader purgatory enters with x1 = 0x48594f53000000NN
+ * ("HYOS" + stage), stage NN asks the firmware for a software reset through PSCI SYSTEM_RESET
+ * (hvc, the PSCI method of the device tree). The reset reason recorded by S-Boot then shows how far
+ * the new kernel got. Any other x1 (normal boots: 0) leaves the boot unchanged.
+ */
+	.macro	hyos_kexec_checkpoint, reg, stage, tmp
+	movz	\tmp, #\stage
+	movk	\tmp, #0x4f53, lsl #32
+	movk	\tmp, #0x4859, lsl #48
+	cmp	\reg, \tmp
+	b.ne	9999f
+	movz	w0, #0x9
+	movk	w0, #0x8400, lsl #16
+	hvc	#0
+9998:	b	9998b
+9999:
+	.endm
+
 	/*
 	 * The following callee saved general purpose registers are used on the
 	 * primary lowlevel boot path:
@@ -117,7 +136,14 @@ pe_header:
 	 *                                        current RELR displacement
 	 */
 ENTRY(stext)
+	mov	x22, x1				// HyOS990: kexec diagnosis stage
+	hyos_kexec_checkpoint x22, 1, x9
 	bl	preserve_boot_args
+	adr_l	x0, hyos_kexec_diag
+	str	x22, [x0]
+	dmb	sy
+	mov	x1, #8
+	bl	__inval_dcache_area
 	bl	el2_setup			// Drop to EL1, w0=cpu_boot_mode
 	adrp	x23, __PHYS_OFFSET
 	and	x23, x23, MIN_KIMG_ALIGN - 1	// KASLR offset, defaults to 0
@@ -130,6 +156,8 @@ ENTRY(stext)
 	 * the TCR will have been set.
 	 */
 	bl	__cpu_setup			// initialise processor
+	ldr_l	x9, hyos_kexec_diag
+	hyos_kexec_checkpoint x9, 2, x10
 	b	__primary_switch
 ENDPROC(stext)
 
@@ -458,6 +486,8 @@ __primary_switched:
 	ret					// to __primary_switch()
 0:
 #endif
+	ldr_l	x9, hyos_kexec_diag
+	hyos_kexec_checkpoint x9, 3, x10
 	add	sp, sp, #16
 	mov	x29, #0
 	mov	x30, #0

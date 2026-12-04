@@ -373,7 +373,11 @@ static int acpm_lcd_notifier(struct notifier_block *nb,
 	unsigned int cmd[4] = {0, };
 
 	u32 lcd_status = (u32)action;			/* 0: off, 1: on */
+#if IS_ENABLED(CONFIG_SND_SOC_SAMSUNG_ABOX)
 	u32 abox_status = abox_get_routing_path();	/* 3: BT, 4: USB */
+#else
+	u32 abox_status = 0;				/* HyOS990 loader kernel: no audio */
+#endif
 
 	config.cmd = cmd;
 	config.cmd[0] = (1 << ACPM_IPC_PROTOCOL_TEST);

@@ -58,6 +58,7 @@
 #ifdef CONFIG_SAMSUNG_FREECESS
 #include <linux/freecess.h>
 #endif
+#include <linux/millet_hooks.h>
 
 /*
  * SLAB caches for signal bits.
@@ -1282,6 +1283,7 @@ int do_send_sig_info(int sig, struct siginfo *info, struct task_struct *p,
 		sig_report(p, sig != SIGIO);
   	}
 #endif
+	millet_sig_hook(sig, current, p);
 
 	if (lock_task_sighand(p, &flags)) {
 		ret = send_signal(sig, info, p, type);

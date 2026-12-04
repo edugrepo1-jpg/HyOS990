@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0
+config MILLET
+	bool "Xiaomi Millet frozen framework (HyperOS GreezeManager)"
+	depends on NET && NETFILTER && ANDROID_BINDER_IPC && CGROUPS
+	help
+	  Netlink events used by the HyperOS millet_monitor and GreezeManager to thaw frozen apps:
+	  binder transactions, fatal signals and incoming TCP traffic for frozen tasks. Port of the
+	  Xiaomi sm8250 sources (GPL-2.0) to the Exynos 990 4.19 kernel.
+
+config MILLET_NETLINK
+	int "Millet netlink protocol number"
+	depends on MILLET
+	range 23 31
+	default 29
+	help
+	  Must match ro.millet.netlink in the ROM. 31 (nezha) is NETLINK_HDCP/BCM_NL_USER on the
+	  Exynos 990 kernel.

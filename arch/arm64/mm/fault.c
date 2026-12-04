@@ -833,11 +833,43 @@ int handle_guest_sea(phys_addr_t addr, unsigned int esr)
 	return ghes_notify_sea();
 }
 
+/*
+ * HyOS990 kexec diagnosis (ShitBootloader, 28/11/2026). The kernel started by kexec takes a
+ * synchronous external abort early in boot (current = init_task, ESR 0x96000010) and die() then
+ * spins on die_lock until the watchdog, so the fault never reaches a log that survives. With stage
+ * 240 in x1 at entry (patch 0009, hyos_kexec_diag), a kernel-mode external abort parks the CPU with
+ * the fault in its registers instead, which the Samsung reset summary shows after the watchdog:
+ * x0 = FAR, x1 = ESR, x2 = ELR (faulting PC), x3 = LR, x4 = SP, x5 = "HYOSABRT",
+ * x6 = PAR_EL1 of FAR (AT S1E1R: the physical page of the faulting address).
+ */
+extern u64 hyos_kexec_diag;
+
+static void __noreturn hyos_kexec_abort_trap(unsigned long addr, unsigned int esr,
+					     struct pt_regs *regs)
+{
+	register unsigned long x0 asm("x0") = addr;
+	register unsigned long x1 asm("x1") = esr;
+	register unsigned long x2 asm("x2") = regs->pc;
+	register unsigned long x3 asm("x3") = regs->regs[30];
+	register unsigned long x4 asm("x4") = regs->sp;
+	register unsigned long x5 asm("x5") = 0x48594f5341425254UL; /* "HYOSABRT" */
+	register unsigned long x6 asm("x6");
+
+	asm volatile("at s1e1r, %1\n\tisb\n\tmrs %0, par_el1" : "=r"(x6) : "r"(addr));
+
+	for (;;)
+		asm volatile("wfe" : : "r"(x0), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5), "r"(x6));
+}
+
 asmlinkage void __exception do_mem_abort(unsigned long addr, unsigned int esr,
 					 struct pt_regs *regs)
 {
 	const struct fault_info *inf = esr_to_fault_info(esr);
 	struct siginfo info;
+
+	if (unlikely(hyos_kexec_diag == 0x48594f53000000f0ULL) && inf->fn == do_sea &&
+	    !user_mode(regs))
+		hyos_kexec_abort_trap(addr, esr, regs);
 
 	if (!inf->fn(addr, esr, regs))
 		return;

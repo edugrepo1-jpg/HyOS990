@@ -554,4 +554,19 @@ source "drivers/misc/ocxl/Kconfig"
 source "drivers/misc/cardreader/Kconfig"
 source "drivers/misc/tzdev/Kconfig"
 source "drivers/misc/tui/Kconfig"
+
+config HYOS_PERF
+	bool "HyOS990 HyperOS performance hints on the Exynos controls"
+	depends on SCHED_EMS && SCHED_TUNE
+	help
+	  /dev/hyperos_perf receives the HyperOS (Qualcomm perf / Xiaomi uniperf) hints
+	  forwarded by the HyOS990 vendor HAL and applies them as timed PM QoS floors (CPU
+	  clusters, GPU, MIF) and EMS boosts. Tunables in /sys/kernel/hyperos_perf.
+
+config HYOS_LOADER
+	bool "HyOS990 loader kernel for the ShitBootloader"
+	help
+	  Build for the boot partition loader that only starts the real kernel of a slot
+	  with kexec (configs/kernel/lineage/loader.config). The CACHE log collector and
+	  the boot timer do not start: the real kernel runs them for the Android boot.
 endmenu

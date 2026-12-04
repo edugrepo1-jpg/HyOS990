@@ -10,6 +10,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/init.h>
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/of_gpio.h>
@@ -26,6 +27,12 @@
 #include <soc/samsung/acpm_ipc_ctrl.h>
 #endif
 #include <soc/samsung/exynos-pmu.h>
+
+/* HyOS990: this kernel was started by the ShitBootloader loader (kexec, sbl.kexec=1). */
+static bool hyos_sbl_boot(void)
+{
+	return strstr(saved_command_line, "sbl.kexec=1") != NULL;
+}
 
 extern void (*arm_pm_restart)(enum reboot_mode reboot_mode, const char *cmd);
 static void __iomem *exynos_pmu_base = NULL;
@@ -174,6 +181,28 @@ static void exynos_reboot(enum reboot_mode mode, const char *cmd)
 
 	if (!exynos_pmu_base)
 		return;
+
+	/*
+	 * HyOS990: bootloader/fastboot requests (init failures, critical services and
+	 * the boot timer) go to recovery, with or without a reason after a comma;
+	 * recovery with a reason becomes plain recovery. Download, upload and the other
+	 * commands are kept.
+	 * With the ShitBootloader loader (this kernel started by its kexec, sbl.kexec=1;
+	 * 02/12/2026) these automatic failures restart normally instead: the loader counts
+	 * the failed boot and rolls back the slot or the kernel; a plain "recovery" (a user
+	 * or app request) still goes to recovery.
+	 */
+	if (cmd && (!strcmp(cmd, "bootloader") || !strncmp(cmd, "bootloader,", 11) ||
+		    !strcmp(cmd, "fastboot") || !strncmp(cmd, "fastboot,", 9) ||
+		    !strcmp(cmd, "bl") || !strncmp(cmd, "bl,", 3) ||
+		    !strcmp(cmd, "fb") || !strncmp(cmd, "fb,", 3))) {
+		dev_emerg(exynos_reboot_dev, "HyOS990: destino de reboot %s -> %s\n", cmd, hyos_sbl_boot() ? "normal (ShitBootloader)" : "recovery");
+		cmd = hyos_sbl_boot() ? NULL : "recovery";
+	} else if (cmd && !strncmp(cmd, "recovery,", 9)) {
+		dev_emerg(exynos_reboot_dev, "HyOS990: destino de reboot %s -> %s\n", cmd, hyos_sbl_boot() ? "normal (ShitBootloader)" : "recovery");
+		cmd = hyos_sbl_boot() ? NULL : "recovery";
+	}
+
 #ifdef CONFIG_EXYNOS_ACPM
 	exynos_acpm_reboot();
 #endif

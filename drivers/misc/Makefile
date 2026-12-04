@@ -67,3 +67,4 @@ obj-$(CONFIG_TZDEV)		+= tzdev/
 obj-$(CONFIG_SAMSUNG_TUI)	+= tui/
 
 obj-$(CONFIG_DEV_RIL_BRIDGE) += dev_ril_bridge.o
+obj-$(CONFIG_HYOS_PERF) += hyperos_perf.o

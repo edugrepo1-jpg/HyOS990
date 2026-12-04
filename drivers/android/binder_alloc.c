@@ -38,6 +38,8 @@
 #ifdef CONFIG_SAMSUNG_FREECESS
 #include <linux/freecess.h>
 #endif
+#include <linux/millet_hooks.h>
+#include <linux/sched/task.h>
 
 #define MAX_ALLOCATION_SIZE (1024 * 1024)
 #define MAX_ASYNC_ALLOCATION_SIZE (512 * 1024)
@@ -452,6 +454,25 @@ static struct binder_buffer *binder_alloc_new_buf_locked(
 		rcu_read_unlock();
 		if (p && (thread_group_is_frozen(p) || p->jobctl & JOBCTL_TRAP_FREEZE))
 			binder_report(p, -1, "free_buffer_full", is_async);
+	}
+#endif
+
+#ifdef CONFIG_MILLET
+	/* HyOS990 millet: the async space of a (frozen) process is about to run out. */
+	if (is_async && (alloc->free_async_space < MILLET_WARN_AHEAD_MSGS * (size + sizeof(struct binder_buffer)) ||
+			 alloc->free_async_space < MILLET_WARN_AHEAD_SPACE)) {
+		struct task_struct *owner;
+
+		rcu_read_lock();
+		owner = find_task_by_vpid(alloc->pid);
+		if (owner)
+			get_task_struct(owner);
+		rcu_read_unlock();
+		if (owner) {
+			if (millet_task_frozen(owner))
+				millet_binder_overflow_hook(owner, current, current->pid, false, 0);
+			put_task_struct(owner);
+		}
 	}
 #endif
 

@@ -319,6 +319,65 @@ static void exynos_pd_show_power_domain(void)
 	return;
 }
 
+/*
+ * HyOS990 (ShitBootloader, 28/11/2026): before a kexec, power on every Exynos power domain that
+ * runtime PM switched off. S-Boot hands over a cold boot with the domains on, and the Samsung CAL
+ * of the next kernel reads the CMU of each domain early (pmucal lpm_init, the clock tree in
+ * vclk_initialize). With a domain off that read is a synchronous external abort: seen with
+ * patch 0016 on CMU_DSP (0x19800600, ra_recalc_rate) and on a CMU HCHGEN register of lpm_init.
+ * Overrides the weak hook of kernel/kexec_core.c; runs after device_shutdown(), before
+ * machine_shutdown(), in process context.
+ */
+/*
+ * Powers on the domain of np after its "parent" chain (pd-dns needs pd-itp, pd-dsp1 needs pd-dsp0
+ * and pd-dnc, ...): the TrustZone restore of a domain (need_smc) is a secure write into the
+ * domain, refused (ITMON SLVERR, SError) while the parent is off. Returns 0, or -EIO when the
+ * domain or a parent stays off.
+ */
+static int hyos_kexec_pd_on(struct device_node *np, int depth, int *powered)
+{
+	struct device_node *parent;
+	struct platform_device *pdev;
+	struct exynos_pm_domain *pd;
+	int ret = 0;
+
+	if (depth > 8 || !of_device_is_available(np))
+		return 0;
+	parent = of_parse_phandle(np, "parent", 0);
+	if (parent) {
+		ret = hyos_kexec_pd_on(parent, depth + 1, powered);
+		of_node_put(parent);
+		if (ret)
+			return ret;
+	}
+	pdev = of_find_device_by_node(np);
+	if (!pdev)
+		return 0;
+	pd = platform_get_drvdata(pdev);
+	if (pd && pd->pd_control && !cal_pd_status(pd->cal_pdid)) {
+		if (exynos_pd_power_on(&pd->genpd) || !cal_pd_status(pd->cal_pdid)) {
+			pr_emerg("HyOS990 kexec: power domain %s stays off\n", pd->name);
+			ret = -EIO;
+		} else {
+			pr_info("HyOS990 kexec: power domain %s powered on\n", pd->name);
+			(*powered)++;
+		}
+	}
+	put_device(&pdev->dev);
+	return ret;
+}
+
+void hyos_kexec_prepare_hardware(void)
+{
+	struct device_node *np;
+	int powered = 0, failed = 0;
+
+	for_each_compatible_node(np, NULL, "samsung,exynos-pd")
+		if (hyos_kexec_pd_on(np, 0, &powered))
+			failed++;
+	pr_emerg("HyOS990 kexec: %d power domains powered on, %d failed\n", powered, failed);
+}
+
 static __init int exynos_pd_dt_parse(void)
 {
 	struct platform_device *pdev = NULL;

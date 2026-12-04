@@ -1116,6 +1116,15 @@ subsys_initcall(crash_notes_memory_init);
  * Move into place and start executing a preloaded standalone
  * executable.  If nothing was preloaded return an error.
  */
+/*
+ * HyOS990 (ShitBootloader, 28/11/2026): called right before machine_shutdown() on a kexec, after
+ * device_shutdown(). Platforms that leave hardware in a state the next kernel cannot handle bring
+ * it back here; the Exynos power domain driver overrides it.
+ */
+void __weak hyos_kexec_prepare_hardware(void)
+{
+}
+
 int kernel_kexec(void)
 {
 	int error = 0;
@@ -1170,6 +1179,7 @@ int kernel_kexec(void)
 		 * CPU hotplug again; so re-enable it here.
 		 */
 		cpu_hotplug_enable();
+		hyos_kexec_prepare_hardware();
 		pr_emerg("Starting new kernel\n");
 		machine_shutdown();
 	}

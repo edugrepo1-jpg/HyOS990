@@ -82,6 +82,18 @@ static int process_flag(int replace, const char *flag, const char *new_var)
 }
 #endif
 
+/*
+ * HyOS990: the copy above is taken at fs_initcall, before init/hyos_ab.c picks the A/B slot;
+ * this appends its androidboot.slot_suffix so init sees it in /proc/cmdline.
+ */
+void __init proc_cmdline_append(const char *text)
+{
+	size_t len = strnlen(new_command_line, COMMAND_LINE_SIZE);
+
+	if (len < COMMAND_LINE_SIZE - 1)
+		strlcpy(new_command_line + len, text, COMMAND_LINE_SIZE - len);
+}
+
 static int __init proc_cmdline_init(void)
 {
 	memcpy(new_command_line, saved_command_line,

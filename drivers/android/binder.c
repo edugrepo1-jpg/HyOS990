@@ -86,6 +86,7 @@
 #ifdef CONFIG_SAMSUNG_FREECESS
 #include <linux/freecess.h>
 #endif
+#include <linux/millet_hooks.h>
 
 int system_server_pid = 0;
 
@@ -3278,6 +3279,9 @@ static void binder_transaction(struct binder_proc *proc,
 		target_proc = target_thread->proc;
 		target_proc->tmp_ref++;
 		binder_inner_proc_unlock(target_thread->proc);
+		if (IS_ENABLED(CONFIG_MILLET) && target_proc->tsk)
+			millet_binder_reply_hook(target_proc->tsk, proc->tsk, thread->pid,
+						 tr->flags & TF_ONE_WAY, tr->code);
 	} else {
 		if (tr->target.handle) {
 			struct binder_ref *ref;
@@ -3330,6 +3334,9 @@ static void binder_transaction(struct binder_proc *proc,
 			goto err_dead_binder;
 		}
 		e->to_node = target_node->debug_id;
+		if (IS_ENABLED(CONFIG_MILLET) && target_proc && target_proc->tsk)
+			millet_binder_trans_hook(target_proc->tsk, proc->tsk, thread->pid,
+						 tr->flags & TF_ONE_WAY, tr->code);
 
 #ifdef CONFIG_SAMSUNG_FREECESS
 		freecess_sync_binder_report(proc, target_proc, tr);
@@ -4447,6 +4454,94 @@ static int binder_put_node_cmd(struct binder_proc *proc,
 	return 0;
 }
 
+#ifdef CONFIG_MILLET
+/*
+ * HyOS990 millet (drivers/xiaomi/millet): the thread is about to wait while the top of its
+ * transaction stack targets another process; reported when that process is frozen (the
+ * android_vh_binder_wait_for_work hook of the Xiaomi GKI driver).
+ */
+static void binder_millet_wait4(struct binder_thread *thread)
+{
+	struct binder_proc *proc = thread->proc;
+	struct binder_transaction *t;
+	struct task_struct *dst = NULL;
+	bool oneway = false;
+	unsigned int code = 0;
+
+	binder_inner_proc_lock(proc);
+	t = thread->transaction_stack;
+	if (t && !thread->is_dead) {
+		spin_lock(&t->lock);
+		if (t->to_proc && t->to_proc != proc && t->to_proc->tsk) {
+			dst = t->to_proc->tsk;
+			get_task_struct(dst);
+			oneway = t->flags & TF_ONE_WAY;
+			code = t->code;
+		}
+		spin_unlock(&t->lock);
+	}
+	binder_inner_proc_unlock(proc);
+	if (dst) {
+		millet_binder_wait4_hook(dst, current, thread->pid, oneway, code);
+		put_task_struct(dst);
+	}
+}
+
+static int binder_millet_proc_stat(struct binder_proc *proc, int *pid, int *tid)
+{
+	struct rb_node *n;
+	struct binder_thread *thread;
+	int stat = MILLET_BINDER_IN_IDLE;
+
+	binder_inner_proc_lock(proc);
+	if (!binder_worklist_empty_ilocked(&proc->todo)) {
+		*pid = *tid = proc->pid;
+		stat = MILLET_BINDER_PROC_IN_BUSY;
+		goto out;
+	}
+	for (n = rb_first(&proc->threads); n; n = rb_next(n)) {
+		thread = rb_entry(n, struct binder_thread, rb_node);
+		if (!binder_worklist_empty_ilocked(&thread->todo)) {
+			*pid = proc->pid;
+			*tid = thread->pid;
+			stat = MILLET_BINDER_THREAD_IN_BUSY;
+			goto out;
+		}
+		if (thread->transaction_stack && thread->transaction_stack->to_thread == thread) {
+			*pid = proc->pid;
+			*tid = thread->pid;
+			stat = MILLET_BINDER_IN_TRANSACTION;
+			goto out;
+		}
+	}
+out:
+	binder_inner_proc_unlock(proc);
+	return stat;
+}
+
+/* Answer to a BINDER_STAT query of GreezeManager: is any binder work pending for @uid? */
+void millet_query_binder_app_stat(int uid)
+{
+	struct binder_proc *proc;
+	int stat = MILLET_BINDER_IN_IDLE;
+	int pid = 0, tid = 0;
+
+	mutex_lock(&binder_procs_lock);
+	hlist_for_each_entry(proc, &binder_procs, proc_node) {
+		if (!proc->tsk || task_uid(proc->tsk).val != uid)
+			continue;
+		if (binder_millet_proc_stat(proc, &pid, &tid) != MILLET_BINDER_IN_IDLE) {
+			stat = MILLET_BINDER_IN_BUSY;
+			break;
+		}
+	}
+	mutex_unlock(&binder_procs_lock);
+	millet_binder_stat_hook(uid, current, tid, pid, stat);
+}
+#else
+static inline void binder_millet_wait4(struct binder_thread *thread) { }
+#endif
+
 static int binder_wait_for_work(struct binder_thread *thread,
 				bool do_proc_work)
 {
@@ -4454,6 +4549,7 @@ static int binder_wait_for_work(struct binder_thread *thread,
 	struct binder_proc *proc = thread->proc;
 	int ret = 0;
 
+	binder_millet_wait4(thread);
 	freezer_do_not_count();
 	binder_inner_proc_lock(proc);
 	for (;;) {
