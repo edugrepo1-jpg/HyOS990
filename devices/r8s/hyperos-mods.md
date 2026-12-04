@@ -26,37 +26,30 @@ overlay and does not use the temporary mount.
 
 | Archive | Candidate for this donor | Device check |
 | --- | --- | --- |
-| [Rust Launcher v1.4](https://gitlab.com/mods-center/HyperOS-Rust-Launcher-Mod/-/releases/v1.4) | MiuiHome 8.01.02.9258 ARM64 and its separately signed HyperLauncherExt 3.9 app | Home/Recents gestures, dock, widgets, settings persistence and restart. Verify the stock 7755 runtime against the newer Flutter/Rust launcher. |
-| [AOD v4.0](https://modscenter.org/modules/HyperOS-AOD) | MIUIAod 2458.3 ARM64. The r8s already advertises doze/AOD. | Screen wake, transition, clocks, editor, notification display and low-brightness fingerprint unlock. Keep full-screen AOD off until panel low-power mode is qualified. |
+| [Rust Launcher v1.4](https://gitlab.com/mods-center/HyperOS-Rust-Launcher-Mod/-/releases/v1.4) | MiuiHome 8.01.02.9258 ARM64 and its separately signed HyperLauncherExt 3.9 app. Enabled for the r8s. | Home and Recents worked. Switching the Dock setting and restarting Home changed the rendered dock. |
 | [iOS27 control center v1.1](https://gitlab.com/mods-center/iOS-Control-Center-HyperOS/-/releases/v1.1) | The HyperOS 4 plugin matches the donor version 18.3.2.57.0. Enabled for the r8s. | The redesigned panel rendered with the exact test APK mapped by SystemUI. |
 | [Screenshot v1.1](https://gitlab.com/mods-center/HyperOS-Screenshot-mod/-/releases/v1.1) | Editor 1.6.3.40, older than the donor 1.6.3.41 and installed update 1.6.3.47. | Test capture, share/edit and save on a clean test build. Check update precedence with the existing user package. |
 
-The candidate r8s modules stage exact APK paths from the four archives
-by SHA-256. The build tool signs the four replacement system APKs
+The r8s modules stage exact APK paths from these three archives
+by SHA-256. The build tool signs the replacement system APKs
 using the project key and keeps the original certificate for the
-companion. The companion preloads as a normal data app. The Mods Center
-runtime installer, permission changes to the theme directory and
-full-screen AOD startup scripts are outside this integration.
+companion. The companion preloads as a normal data app. Each system APK
+has a separate build module.
 `HYOS_R8S_MOD_ARCHIVES` optionally points to a directory containing the
 supplied ZIPs. The pinned author releases are the default input source.
-The r8s build enables the Control Center module separately. The
-remaining candidate apps and the launcher companion are disabled
-pending hardware qualification.
+The r8s build enables Launcher, its companion, and Control Center.
+Screenshot stays disabled pending hardware qualification.
 
 ### SM-G780F hardware qualification
 
-- **Rust Launcher:** Android loaded 8.01.02.9258. Home and Recents
-  worked. The companion wrote `kashi_dock_enable=1`, but the dock did
-  not change in the maintainer's test. Package Manager scanned the
-  modified APK, while the launcher mapped the stock APK inode at the
-  native library offsets. This persisted after restarting Home. The
-  temporary bind does not qualify the dock. Retest it with the
-  replacement present in the product image from power-on.
-- **AOD:** Android loaded DEV-2458.3.0.1-10231109. The catalog opened
-  and accepted the vertical digital clock in custom mode. The display
-  entered DOZE and DOZE_SUSPEND, then went OFF. On the panel, the
-  maintainer saw the fingerprint icon only. The AOD clock and optical
-  fingerprint unlock from that state are still unqualified.
+- **Rust Launcher:** A single-file bind let Package Manager scan
+  8.01.02.9258 while the HyperOS spawner still loaded native code from
+  the stock inode. Binding the full MiuiHome directory made the running
+  launcher map the signed candidate APK and load `libkashidock.so`.
+  Changing `kashi_dock_enable` updated the helper immediately. The
+  visual change appeared after restarting Home, confirmed with an
+  on-device comparison. Home worked with the new library. Further
+  widget, gesture and companion checks belong to full-image testing.
 - **Control Center:** The initial bind was visible to Package Manager,
   but SystemUI still mapped the stock inode and showed the stock
   panel. A temporary bind in the application launcher namespace gave
@@ -64,8 +57,8 @@ pending hardware qualification.
   mapped inode. The redesigned panel rendered on the lock screen, with
   redesigned connectivity controls, tiles and vertical sliders. The
   media slider changed the volume from 15 to 7 and the test restored it
-  to 15. The island center still resolved to 60 px. The build installs the APK
-  in the product image and discards the donor OAT files. Tile editing,
+  to 15. The island center still resolved to 60 px. The build installs
+  the APK in the product image and discards the donor OAT files. Tile editing,
   unlocked notification interactions and the result from a complete
   build still need testing.
 - **Screenshot:** The mounted replacement matched the signed test APK.

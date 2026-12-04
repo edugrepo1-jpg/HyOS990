@@ -1,3 +1,0 @@
-app/MIUIScreenshot/oat
-priv-app/MIUIAod/oat
-priv-app/MiuiHome/oat

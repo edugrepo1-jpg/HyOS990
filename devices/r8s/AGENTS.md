@@ -39,6 +39,15 @@ and r8s does not inherit it.
 
 ## Record
 
+- 2026-12-04 — Enabled Mods Center Rust Launcher v1.4 and its original
+  HyperLauncherExt 3.9 companion. A full-directory test mount let the
+  HyperOS runtime map the candidate's native libraries. The Dock
+  changed visually after applying its setting and restarting Home.
+  Removed the AOD replacement from the integration and kept Screenshot
+  in a disabled module because the existing 1.6.3.47 update wins over
+  the supplied 1.6.3.40. The three ZIP staging paths were checked
+  independently.
+
 - 2026-12-04 — Qualified the Mods Center v1.1 Control Center on r8s and
   enabled its OS4 APK as a separate default product module. The
   physical test confirmed the redesigned panel by matching the APK
