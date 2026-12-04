@@ -224,4 +224,5 @@ and r8s does not inherit it.
   and then writes the same boot node. Its SELinux write permission is
   limited to that node, and the original factory MAC copy runs first.
   Android exposed all three interfaces, started the original LineageOS
-  supplicant and found 17 networks on the SM-G780F.
+  supplicant and found 17 networks on the SM-G780F. Android confirmed
+  association and marked the Wi-Fi network as validated for internet.
