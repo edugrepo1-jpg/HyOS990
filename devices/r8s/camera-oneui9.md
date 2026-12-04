@@ -34,6 +34,10 @@ Inventory these dependencies from the same APK and successful One UI 9 build bef
 the device module. Keep the existing camera provider and test the Samsung camera as a separate
 entry point until the preview, still and video paths work for each exposed lens.
 
+The nine source tests at the pinned revision passed locally. They exercise
+resolution enums, rejection of unknown modes and changed APK structures, and
+the HDR node mapping.
+
 Device qualification starts with camera launch, preview, still capture, playback, video audio and
 lens switching. Use the table above for the second pass, with separate output validation for
 video frame rate, stabilization, focus, HDR and depth effects.

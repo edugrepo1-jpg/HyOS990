@@ -195,3 +195,29 @@ and r8s does not inherit it.
   SHA-256 of a file created in Android and read from CE storage matched.
   The One UI 9 camera [inventory](camera-oneui9.md) records the donor
   revision, feature flags, the shared lens IDs and the dependency checks.
+- 2026-12-04 — The device test exposed optical enrollment in Settings.
+  The Goodix HAL started enrollment and SystemUI received taps in the
+  `gxzw_touch` window. No AIDL pointer callback or enrollment progress
+  appeared. The donor `MiuiGxzwIconView.onTouch` consumes the touch and
+  leaves the optical path to its original hardware callbacks. The r8s
+  accepted the same 440,2044–640,2244 touch rectangle used in ColorOS
+  and accepted and read back both ColorOS mask-brightness values.
+- 2026-12-04 — Regression check against the December 3 release notes.
+  NFC reported enabled with the Samsung HAL, with physical tag reads
+  still pending. Mi Shop, Youpin and Duokan Reader remained present
+  under `/data/app` after the clean installation. The device debloat
+  module removes their three checked product preload directories.
+  The face enrollment
+  activity was present and no face sensor was registered in
+  BiometricService. Wallpaper and lock-screen editor interactions,
+  touch sensitivity and SurfaceFlinger privacy rendering still need
+  hands-on checks. The r8s does not advertise eSIM. The x1slte dual-SIM
+  issue is outside this r8s validation.
+- 2026-12-04 — The initial Wi-Fi test timed out waiting for `wlan0`.
+  The Samsung MAC loader invoked a vendor toolbox command denied by the
+  composed policy. Allowing that command alone left the Android HAL
+  timing out. Directly triggering the kernel loader in OrangeFox with
+  the ROM vendor mounted read-only created `wlan0`, `wlan1` and `p2p0`.
+  The r8s init fallback now triggers the same node after the original
+  MAC loader stops and retains access to the factory MAC file. Its
+  SELinux write permission is limited to that node.

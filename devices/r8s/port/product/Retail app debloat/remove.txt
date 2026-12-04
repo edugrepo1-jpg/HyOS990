@@ -1,0 +1,3 @@
+data-app/MiShop
+data-app/MIUIYoupin
+data-app/MIUIDuokanReader
