@@ -79,7 +79,7 @@ def stage(product, work, output, mod):
 def stage_extension(work, output):
     name, digest, project, release, _ = LAUNCHER
     archive = obtain_archive(work, name, digest, project, release)
-    target = output / "product/data-app/HyperLauncherExt/HyperLauncherExt.apk"
+    target = output / "product/priv-app/HyperLauncherExt/HyperLauncherExt.apk"
     target.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(archive) as zipped:
         with zipped.open("files/HyperLauncherExt.apk") as source, target.open("wb") as destination:

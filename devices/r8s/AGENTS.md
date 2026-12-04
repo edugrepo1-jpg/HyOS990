@@ -39,6 +39,21 @@ and r8s does not inherit it.
 
 ## Record
 
+- 2026-12-04 — Raised built-in speaker gain on the VoIP, communication,
+  video call and media paths from 18 to 20 CS35L41 control steps. The
+  chosen analog change raises nominal gain by 2 dB even at full volume.
+  The speaker's intermediate call and media curve points are 6 dB
+  higher than the donor. Digital unity, limiter and temperature
+  protection, headset and microphone settings were retained. Checked
+  the exact vendor XML and the GM kernel control limits.
+- 2026-12-04 — Moved the original HyperLauncherExt APK to product
+  priv-app so native Dock settings can be written and Home restarted
+  without an Xposed runtime. The launcher provides horizontal margin,
+  height and a separate icon offset. Disabled the LSPosed-dependent
+  Fingerprint Cataloge and HyperIsland preloads. The changed
+  permissions and sizing still need runtime qualification on a full
+  build.
+
 - 2026-12-04 — Prepared call volume and WhatsApp background delivery
   for the next r8s build. Extracted the vendor from the installed
   integration build's ZIP and verified its mixer and audio-policy

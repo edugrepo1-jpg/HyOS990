@@ -33,13 +33,25 @@ overlay and does not use the temporary mount.
 The r8s modules stage exact APK paths from these three archives
 by SHA-256. The build tool signs the replacement system APKs
 using the project key and keeps the original certificate for the
-companion. The companion preloads as a normal data app. Each system APK
-has a separate build module.
+companion. HyperLauncherExt is installed as a privileged product app
+so it can write the launcher's native settings and restart Home.
+Its privapp allowlist grants launcher restart and denies log, cache
+and app-switch permissions. Each system APK has a separate build module.
 `HYOS_R8S_MOD_ARCHIVES` optionally points to a directory containing the
 supplied ZIPs. The pinned author releases are the default input source.
 The r8s build enables Launcher, its companion, Control Center, and
 Screenshot. Launcher and Control Center passed temporary mount tests.
 Screenshot still needs functional qualification on a fresh install.
+
+### Dock sizing
+
+In **HyperLauncherExt → Dock**, enable the Dock. In **Fundo do dock**,
+increase **Margem horizontal** to narrow the left and right sides, or
+decrease it to widen them. Adjust **Altura** to shrink or expand the
+background vertically. **Deslocamento dos ícones** moves the icon row
+so it can be centered after changing the height. Restart Home to
+apply. The current launcher adjusts the sides in pairs. It does not
+provide four independent edge controls.
 
 ### SM-G780F hardware qualification
 
@@ -77,16 +89,12 @@ reported API 102. Test scopes and results:
 
 - HyperIsland loaded into SystemUI. The HyperOS notification settings
   code logged `Bad user -1` with the module enabled and disabled.
-  The build preloads the signed v3.3.5 APK by 1812z as a removable app.
-  Its LSPosed scope is a manual opt-in pending testing with the
-  r8s cutout overlay and the replacement Control Center.
+  The build module for the original APK is disabled because the
+  extension depends on LSPosed.
 - Fingerprint Cataloge loaded into SystemUI. The maintainer applied
   a visual change and verified fingerprint illumination and unlock.
-  The r8s build now preloads the original v1.3.0 APK by custombeta as
-  a removable app for personal, non-commercial use. Staging verifies
-  the release SHA-256 and preserves the APK signature. The app requires
-  an existing LSPosed-compatible API 101+ runtime and the SystemUI
-  scope must be enabled manually.
+  The build module for the original APK is disabled because the
+  customization depends on an LSPosed-compatible API 101+ runtime.
 - HyperLight loaded into Settings. The stock Rust launcher started in
   its own HyperOS runtime, but the native HyperLight library was not
   present in its memory maps. Restarting the launcher with root

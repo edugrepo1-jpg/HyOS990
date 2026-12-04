@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<permissions>
+    <privapp-permissions package="com.miui.home.kashi.ext">
+        <permission name="android.permission.FORCE_STOP_PACKAGES" />
+        <deny-permission name="android.permission.READ_LOGS" />
+        <deny-permission name="android.permission.DELETE_CACHE_FILES" />
+        <deny-permission name="android.permission.STOP_APP_SWITCHES" />
+    </privapp-permissions>
+</permissions>
