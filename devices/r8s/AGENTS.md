@@ -129,3 +129,7 @@ and r8s does not inherit it.
   extractor. The first-stage ramdisk script reads `init_boot.img` from that
   archive after extraction. CI checks the ramdisk during donor extraction so
   an incompatible image fails before port assembly.
+- 2026-12-03 — The GitHub runner can download the same pinned donor over six
+  HTTPS connections. The downloader retains the original MD5 requirement and
+  keeps parallel partial files separate from curl partials. The single-connection
+  path remains available for comparison or CDN throttling.

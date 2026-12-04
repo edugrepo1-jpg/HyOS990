@@ -12,13 +12,17 @@ on:
       kernel_run_id:
         description: Kernel run to reuse (leave empty to compile the GM kernel)
         type: string
+      parallel_download:
+        description: Download the pinned HyperOS archive over six connections
+        type: boolean
+        default: true
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: r8s-rom
+  group: r8s-rom-${{ inputs.parallel_download && 'parallel' || 'single' }}
   cancel-in-progress: false
 
 jobs:
@@ -141,9 +145,19 @@ jobs:
             print "Verified SM-G780F DTBO revision ranges\n";
           '
       - name: Download and verify the pinned HyperOS donor
+        env:
+          PARALLEL_DOWNLOAD: ${{ inputs.parallel_download }}
         run: |
+          download_args=()
+          if [[ $PARALLEL_DOWNLOAD == true ]]; then
+            if ! command -v aria2c >/dev/null; then
+              sudo apt-get update
+              sudo apt-get install -y aria2
+            fi
+            download_args+=(--parallel)
+          fi
           scripts/downloader.sh hyperos download --config configs/hyperos.conf \
-            --version OS4.0.5.0.XPACNXM --catalog devices/r8s/hyperos-donor.json
+            --version OS4.0.5.0.XPACNXM --catalog devices/r8s/hyperos-donor.json "${download_args[@]}"
       - name: Extract the HyperOS system
         run: |
           scripts/extractor.sh hyperos extract

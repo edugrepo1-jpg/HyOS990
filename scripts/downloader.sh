@@ -33,6 +33,7 @@ HyperOS (curl, jq and Mike Farah's yq v4, written in Go):
   --device CODENAME    Required donor; includes regional variants
   --region SUFFIX      E.g. MIXM, CNXM, EUXM; required for download
   --method TYPE        Recovery or Fastboot; required for download
+  --parallel           Download with six HTTPS connections (requires aria2c)
   --android N          Filter by Android major version
   --branch CHANNEL     Default: Stable
   --catalog SOURCE     HTTPS URL or local YAML/JSON file
@@ -55,7 +56,7 @@ provider=$1 action=$2
 shift 2
 [[ $provider == hyperos ]] || fail 'Invalid source (only hyperos).'
 [[ $action == list || $action == download || $action == check-deps ]] || fail 'Invalid action.'
-output="$HYOS_OUT_DIR/downloads" version='' latest=false
+output="$HYOS_OUT_DIR/downloads" version='' latest=false parallel=false
 device='' region='' method='' android='' branch=Stable catalog=$CATALOG
 config=''
 device_explicit=false region_explicit=false method_explicit=false android_explicit=false branch_explicit=false
@@ -65,6 +66,7 @@ while [[ $# -gt 0 ]]; do
     case $option in
         --help|-h) help; exit 0 ;;
         --latest) latest=true; continue ;;
+        --parallel) parallel=true; continue ;;
         --output|--version|--config) ;;
         --device|--region|--method|--android|--branch|--catalog) ;;
         *) fail "Unknown option: $option" ;;
@@ -83,6 +85,10 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
+if $parallel; then
+    [[ $action == download ]] || fail '--parallel requires the download action.'
+    command -v aria2c >/dev/null || fail '--parallel requires aria2c.'
+fi
 if [[ -n $config ]]; then
     [[ -f $config && -r $config ]] || fail "Configuration not found or unreadable: $config"
     config_version=''
@@ -190,6 +196,8 @@ exec {lock_fd}> "$destination/$filename.lock"
 flock -n "$lock_fd" || fail 'A download is already in progress for this file.'
 target="$destination/$filename"
 partial="$target.part"
+# A parallel partial may contain holes and must never be resumed by curl.
+if $parallel; then partial="$target.parallel.part"; fi
 metadata="$partial.json"
 jq -n --arg url "$url" --arg md5 "$expected" '{url: $url, md5: $md5}' > "$work/identity.json"
 verify() {
@@ -207,10 +215,17 @@ else
             fail "Partial file belongs to another package: $partial. Move or remove the partial file and its .json."
     fi
     cp -- "$work/identity.json" "$metadata"
-    if [[ ! -f $partial ]] || ! verify "$partial"; then
+    if [[ ! -f $partial || -e $partial.aria2 ]] || ! verify "$partial"; then
         printf 'Downloading HyperOS: %s\n' "$filename" >&2
-        curl --progress-bar --fail --location --proto '=https' --proto-redir '=https' --retry 5 \
-            --connect-timeout 30 --continue-at - --output "$partial" "$url"
+        if $parallel; then
+            aria2c --no-conf=true --continue=true --auto-file-renaming=false \
+                --max-connection-per-server=6 --split=6 --min-split-size=32M --file-allocation=none \
+                --connect-timeout=20 --timeout=45 --max-tries=8 --retry-wait=3 \
+                --summary-interval=30 --dir="$destination" --out="${partial##*/}" "$url" >&2
+        else
+            curl --progress-bar --fail --location --proto '=https' --proto-redir '=https' --retry 5 \
+                --connect-timeout 30 --continue-at - --output "$partial" "$url"
+        fi
     fi
     verify "$partial" || fail "Wrong MD5: $partial. Remove the partial file and its .json before trying again."
     mv -- "$partial" "$target"
