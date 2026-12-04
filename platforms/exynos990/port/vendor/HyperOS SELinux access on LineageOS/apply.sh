@@ -19,7 +19,13 @@ maps=()
 for m in "$HYOS_PORT_DIR/system_ext/etc/selinux/mapping/$v.cil" "$HYOS_PORT_DIR/product/etc/selinux/mapping/$v.cil"; do
     [[ -f $m ]] && maps+=("$m")
 done
-rules=$(sed "s/@V@/$v/g" "$HYOS_MODULE_DIR/rules.cil")
+rule_filters=(-e "s/@V@/$v/g")
+if [[ ${HYOS_DEV_FOD_SENSOR:-} == qbt2000 ]]; then
+    rule_filters+=(-e 's/^@QBT2000@ //')
+else
+    rule_filters+=(-e '/^@QBT2000@ /d')
+fi
+rules=$(sed "${rule_filters[@]}" "$HYOS_MODULE_DIR/rules.cil")
 for t in $(grep -oE '^\(allow [a-z0-9_]+ [a-z0-9_]+' <<< "$rules" | awk '{print $2; print $3}' | sort -u); do
     case $t in domain|appdomain|hyos_sysfs_soc) continue ;; esac
     if [[ $t == *_$v ]]; then

@@ -16,7 +16,8 @@
 (allow zygote_@V@ vendor_displayfeature_prop (file (read getattr map open)))
 (allow appdomain vendor_displayfeature_prop (file (read getattr map open)))
 (allow radio_@V@ vendor_displayfeature_prop (file (read getattr map open)))
-(allow zygote_@V@ vendor_fp_prop (file (read getattr map open)))
+; This property type belongs to the vendor ultrasonic fingerprint HAL.
+@QBT2000@ (allow zygote_@V@ vendor_fp_prop (file (read getattr map open)))
 ; audioserver uses the Xiaomi IUniperf boost (port/vendor/HyperOS performance HAL).
 (allow audioserver_@V@ hyos_perf_service (service_manager (find)))
 (allow audioserver_@V@ hyos_perf (binder (call transfer)))

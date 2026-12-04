@@ -138,3 +138,5 @@ and r8s does not inherit it.
   with the native SLSI HWC3. Disable the S20+ AIDL graphics bridge on r8s
   because its gralloc1 backend is absent. Keep the shared ION compatibility
   rules until the actual graphics and camera paths are tested on-device.
+  The r8s vendor has no vendor_fp_prop. Apply the ultrasonic property
+  rule only on QBT2000 devices; the other SELinux rules remain validated.
