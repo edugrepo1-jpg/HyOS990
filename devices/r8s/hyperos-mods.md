@@ -18,7 +18,8 @@ overlay. KernelSU staged the file but HyperOS exposed a separate
 directory let Android scan the APK. Package Manager accepted the
 standalone v3 signature after the auxiliary v4 file was removed. With
 both overlays enabled, the resource lookup resolved to 60.0 px from the
-test overlay. The permanent ROM change builds the existing product
+test overlay. The maintainer then confirmed the timer island was centered
+over the lens. The permanent ROM change builds the existing product
 overlay and does not use the temporary mount.
 
 ## Mods Center candidate apps
@@ -44,9 +45,18 @@ device qualification.
 ## Additional modules
 
 The official HyperIsland, HyperLight and Fingerprint Cataloge APKs
-passed SHA-256 and signature checks and installed on the r8s. That
-confirms package compatibility. Their framework hooks still need
-separate testing on this port.
+passed SHA-256 and signature checks and installed on the r8s.
+NeoZygisk 2.4 and Vector 2.2 booted on the r8s and the Vector daemon
+reported API 102. Test scopes and results:
+
+- HyperIsland loaded into SystemUI. The HyperOS notification settings
+  code logged `Bad user -1` with the module enabled and disabled.
+  The module was left disabled while its features remain unqualified.
+- Fingerprint Cataloge loaded into SystemUI. The maintainer applied
+  a visual change and verified fingerprint illumination and unlock.
+- HyperLight loaded into Settings. The stock Rust launcher started in
+  its own HyperOS runtime, but the native HyperLight library was not
+  present in its memory maps. Dock behavior remains unqualified.
 
 - [HyperIsland v3.3.5](https://github.com/1812z/HyperIsland/releases/tag/v3.3.5)
   is the closest verified match for “Better Hyper Island”. It extends
