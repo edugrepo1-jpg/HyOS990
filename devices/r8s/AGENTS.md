@@ -252,6 +252,11 @@ and r8s does not inherit it.
   the user opened Sideload after PIN unlock and the r8s installed the
   Goodix vendor test ZIP from the UI. The vendor partition digest matched.
   The build stages the matching library before packing the recovery.
+  The resulting image (`643c6b27…`) cold-booted from the recovery
+  partition with its packaged library, accepted the Android PIN, opened
+  Sideload from Advanced and installed the SystemUI test partition. The
+  recovery returned to normal USB ADB and the flashed partition digest
+  matched the server artifact before rebooting into Android.
 - 2026-12-04 — Compared all 25 upstream kernel patches at `dc43ae0`.
   The r8s carries the first 24 byte for byte, including the boot fallback,
   OIS fix and AF_VSOCK. The remaining patch is specific to the Y79A
