@@ -37,7 +37,11 @@ def partition_path(location, partitions):
 
 def readable_file(path, partitions, port):
     seen = set()
-    while path and path.parent.resolve().is_relative_to(port):
+    while path:
+        parent = path.parent.resolve()
+        if not parent.is_relative_to(port):
+            return False
+        path = parent / path.name
         if not path.is_symlink():
             return path.is_file()
         if path in seen:
@@ -62,16 +66,25 @@ def registered_java_libraries(partitions, port):
 
 def public_arm64_libraries(partitions, port):
     available = set()
-    for name, partition in partitions.items():
-        for config in (partition / "etc").glob("public.libraries*.txt"):
-            for line in config.read_text().splitlines():
-                columns = line.partition("#")[0].split()
-                if not columns or "32" in columns[1:]:
-                    continue
-                soname = columns[0]
-                if name in ("vendor", "odm") or config.name != "public.libraries.txt":
-                    if readable_file(partition / "lib64" / soname, partitions, port):
-                        available.add(soname)
+    vendor = partitions["vendor"]
+    lists = [(vendor / "etc/public.libraries.txt", vendor, "")]
+    for name in ("system", "system_ext", "product"):
+        partition = partitions[name]
+        for config in (partition / "etc").glob("public.libraries-*.txt"):
+            company = config.name.removeprefix("public.libraries-").removesuffix(".txt")
+            lists.append((config, partition, company))
+    for config, partition, company in lists:
+        if not config.is_file():
+            continue
+        for line in config.read_text().splitlines():
+            columns = line.partition("#")[0].split()
+            if not columns or "32" in columns[1:]:
+                continue
+            soname = columns[0]
+            if company and not (soname.startswith("lib") and soname.endswith(f".{company}.so")):
+                raise ValueError(f"{config}: {soname} must use the .{company}.so suffix")
+            if readable_file(partition / "lib64" / soname, partitions, port):
+                available.add(soname)
     return available
 
 
@@ -102,5 +115,5 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (ET.ParseError, KeyError, OSError) as error:
+    except (ET.ParseError, KeyError, OSError, ValueError) as error:
         sys.exit(f"Could not check SamsungCamera prerequisites: {error}")

@@ -66,3 +66,30 @@ donor boot classpath.
 Qualify app startup, preview, capture and playback on all four physical
 lenses before making the Samsung camera the default. Test video with
 audio next, then run through the mode table and verify saved output.
+
+## Firmware extraction results
+
+ServerHive extracted the two original firmware versions used by the
+Artisan CI run. The Samsung Galaxy S24+ archive supplied both framework
+JARs with intact `classes.dex`, their registration XMLs, and all six
+required ARM64 libraries. Staging these files with the corresponding
+Samsung and Quram public library entries passed the manifest preflight.
+The Galaxy S20 FE stock archive supplied the matching ARM64 Food
+detector.
+
+The stock Android 16 camera APK has SHA-256
+`3a4ca45340b683dfddf3af8a524b2f487461ba264c199254e1bc1bc2c1883fdf`.
+The r8s ARM64 Food detector has SHA-256
+`bd312ed988a165a4f4c0464b1207ea4da5ab58d0aba34069079db08a2fc667df`.
+
+The manifest check is insufficient for runtime. ELF inspection found
+additional imaging dependencies, including
+`libsecjpeginterface.camera.samsung.so`, `libsccore.so` and
+`libsimba.media.samsung.so`. The transitive
+`libimagecodec.media.quram.so` and
+`libsimba.heifdec.media.samsung.so` were absent from the extracted
+S24+ system, product and vendor trees. The app also references
+Samsung-specific runtime types including `SemFloatingFeature`,
+`SemDvfsManager` and the camera service worker.
+The three r8s camera runtime patches still require Artisan's prior
+build transformations when applied to a fresh stock APK.
