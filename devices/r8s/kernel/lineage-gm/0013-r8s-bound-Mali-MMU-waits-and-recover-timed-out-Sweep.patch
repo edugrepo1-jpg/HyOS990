@@ -1,0 +1,220 @@
+From dc1fc72fe18434ba250553bb9de9bd6c7a48517d Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Tue, 1 Dec 2026 00:20:06 -0300
+Subject: [PATCH 13/22] r8s: bound Mali MMU waits and recover timed-out Sweep
+ clocks
+
+---
+ .../bv_r38p1/backend/gpu/mali_kbase_jm_hw.c   |  8 ++++
+ .../backend/gpu/mali_kbase_js_backend.c       |  6 +++
+ .../bv_r38p1/mmu/mali_kbase_mmu_hw_direct.c   | 22 ++++++++++
+ drivers/gpu/arm/exynos/frontend/gpex_clock.c  | 40 ++++++++++++++++---
+ drivers/gpu/arm/exynos/include/gpex_clock.h   |  6 +++
+ include/soc/samsung/exynos9830-r8s-sweep.h    |  1 +
+ 6 files changed, 78 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_jm_hw.c b/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_jm_hw.c
+index 25ffb74..50c5e16 100644
+--- a/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_jm_hw.c
++++ b/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_jm_hw.c
+@@ -40,6 +40,9 @@
+ #include <backend/gpu/mali_kbase_jm_internal.h>
+ #include <mali_kbase_regs_history_debugfs.h>
+ #include <mali_exynos_kbase_entrypoint.h>
++#ifdef CONFIG_MODEL_R8S
++#include <gpex_clock.h>
++#endif
+ 
+ static void kbasep_try_reset_gpu_early_locked(struct kbase_device *kbdev);
+ static u64 kbasep_apply_limited_core_mask(const struct kbase_device *kbdev,
+@@ -1134,6 +1137,11 @@ static void kbasep_reset_timeout_worker(struct work_struct *data)
+ 	/* The flush has completed so reset the active indicator */
+ 	kbdev->irq_reset_flush = false;
+ 
++#ifdef CONFIG_MODEL_R8S
++	/* Return to a native clock before sending the GPU reset command. */
++	gpex_clock_restore_safe_rate();
++#endif
++
+ 	if (kbase_hw_has_issue(kbdev, BASE_HW_ISSUE_TMIX_8463)) {
+ 		/* Ensure that L2 is not transitioning when we send the reset
+ 		 * command
+diff --git a/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_js_backend.c b/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_js_backend.c
+index 02d7cdb..174f459 100644
+--- a/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_js_backend.c
++++ b/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_js_backend.c
+@@ -28,6 +28,9 @@
+ #include <mali_kbase_reset_gpu.h>
+ #include <backend/gpu/mali_kbase_jm_internal.h>
+ #include <backend/gpu/mali_kbase_js_internal.h>
++#ifdef CONFIG_MODEL_R8S
++#include <gpex_clock.h>
++#endif
+ 
+ #if !MALI_USE_CSF
+ /*
+@@ -256,6 +259,9 @@ static enum hrtimer_restart timer_callback(struct hrtimer *timer)
+ 	}
+ 	if (reset_needed) {
+ 		dev_err(kbdev->dev, "JS: Job has been on the GPU for too long (JS_RESET_TICKS_SS/DUMPING timeout hit). Issuing GPU soft-reset to resolve.");
++#ifdef CONFIG_MODEL_R8S
++		gpex_clock_note_gpu_timeout();
++#endif
+ 
+ 		if (kbase_prepare_to_reset_gpu_locked(kbdev, RESET_FLAGS_NONE))
+ 			kbase_reset_gpu_locked(kbdev);
+diff --git a/drivers/gpu/arm/bv_r38p1/mmu/mali_kbase_mmu_hw_direct.c b/drivers/gpu/arm/bv_r38p1/mmu/mali_kbase_mmu_hw_direct.c
+index 8e79232..542493d 100644
+--- a/drivers/gpu/arm/bv_r38p1/mmu/mali_kbase_mmu_hw_direct.c
++++ b/drivers/gpu/arm/bv_r38p1/mmu/mali_kbase_mmu_hw_direct.c
+@@ -28,6 +28,12 @@
+ #include <tl/mali_kbase_tracepoints.h>
+ #include <linux/delay.h>
+ 
++#ifdef CONFIG_MODEL_R8S
++#include <gpex_clock.h>
++#include <linux/ktime.h>
++#define R8S_MMU_READY_TIMEOUT_US 10000
++#endif
++
+ 
+ /**
+  * lock_region() - Generate lockaddr to lock memory region in MMU
+@@ -132,6 +138,21 @@ static int lock_region(struct kbase_gpu_props const *gpu_props, u64 *lockaddr,
+ static int wait_ready(struct kbase_device *kbdev,
+ 		unsigned int as_nr)
+ {
++#ifdef CONFIG_MODEL_R8S
++	ktime_t deadline = ktime_add_us(ktime_get(), R8S_MMU_READY_TIMEOUT_US);
++
++	/* Callers can hold hwaccess_lock with IRQs disabled during this poll. */
++	do {
++		if (!(kbase_reg_read(kbdev, MMU_AS_REG(as_nr, AS_STATUS)) &
++		      AS_STATUS_AS_ACTIVE))
++			return 0;
++		cpu_relax();
++	} while (ktime_before(ktime_get(), deadline));
++
++	gpex_clock_note_gpu_timeout();
++	dev_err_ratelimited(kbdev->dev, "AS_ACTIVE timed out for AS %u\n", as_nr);
++	return -ETIMEDOUT;
++#else
+ 	u32 max_loops = KBASE_AS_INACTIVE_MAX_LOOPS;
+ 
+ 	/* Wait for the MMU status to indicate there is no active command. */
+@@ -149,6 +170,7 @@ static int wait_ready(struct kbase_device *kbdev,
+ 	}
+ 
+ 	return 0;
++#endif
+ }
+ 
+ static int write_cmd(struct kbase_device *kbdev, int as_nr, u32 cmd)
+diff --git a/drivers/gpu/arm/exynos/frontend/gpex_clock.c b/drivers/gpu/arm/exynos/frontend/gpex_clock.c
+index 64c00ff..a0f3915 100644
+--- a/drivers/gpu/arm/exynos/frontend/gpex_clock.c
++++ b/drivers/gpu/arm/exynos/frontend/gpex_clock.c
+@@ -38,6 +38,7 @@
+ #define CPU_MAX INT_MAX
+ 
+ static struct _clock_info clk_info;
++static bool sweep_gpu_timeout;
+ 
+ int gpex_clock_get_boot_clock(void)
+ {
+@@ -61,7 +62,13 @@ int gpex_clock_get_cur_clock(void)
+ }
+ int gpex_clock_get_max_lock(void)
+ {
+-	return clk_info.max_lock;
++	int max_lock = READ_ONCE(clk_info.max_lock);
++
++	if (IS_ENABLED(CONFIG_MODEL_R8S) && READ_ONCE(sweep_gpu_timeout)) {
++		if (max_lock <= 0 || max_lock > R8S_SWEEP_G3D_RECOVERY_KHZ)
++			return R8S_SWEEP_G3D_RECOVERY_KHZ;
++	}
++	return max_lock;
+ }
+ int gpex_clock_get_min_lock(void)
+ {
+@@ -335,12 +342,12 @@ static int gpu_check_target_clock(int clock)
+ 	    ((target_clock < clk_info.min_lock) || (clk_info.cur_clock < clk_info.min_lock)))
+ 		target_clock = clk_info.min_lock;
+ 
+-	max_lock = READ_ONCE(clk_info.max_lock);
++	max_lock = gpex_clock_get_max_lock();
+ 	if (max_lock > 0 && target_clock > max_lock)
+ 		target_clock = max_lock;
+ 	if (IS_ENABLED(CONFIG_MODEL_R8S) && target_clock == R8S_SWEEP_G3D_KHZ &&
+ 	    !gpex_thermal_is_enabled())
+-		return 800000;
++		return R8S_SWEEP_G3D_RECOVERY_KHZ;
+ 
+ 	/* TODO: I don't think this required as it is set in gpex_dvfs_set_clock_callback */
+ 	//gpex_dvfs_set_step(gpex_clock_get_table_idx(target_clock));
+@@ -449,10 +456,33 @@ int gpex_clock_set(int clk)
+ }
+ 
+ #ifdef CONFIG_MODEL_R8S
++void gpex_clock_note_gpu_timeout(void)
++{
++	if (READ_ONCE(clk_info.cur_clock) == R8S_SWEEP_G3D_KHZ)
++		WRITE_ONCE(sweep_gpu_timeout, true);
++}
++
++void gpex_clock_restore_safe_rate(void)
++{
++	int ret;
++
++	if (!READ_ONCE(sweep_gpu_timeout) ||
++	    READ_ONCE(clk_info.cur_clock) <= R8S_SWEEP_G3D_RECOVERY_KHZ)
++		return;
++
++	ret = gpex_clock_set(R8S_SWEEP_G3D_RECOVERY_KHZ);
++	if (!ret && READ_ONCE(clk_info.cur_clock) > R8S_SWEEP_G3D_RECOVERY_KHZ)
++		ret = -EAGAIN;
++	if (ret)
++		pr_warn_ratelimited("r8s Sweep: GPU clock recovery failed (%d)\n", ret);
++	else
++		pr_warn_once("r8s Sweep: GPU timed out; using native clocks until reboot\n");
++}
++
+ int gpex_clock_prepare_ifpo_off(void)
+ {
+-	int target = 800000;
+-	int max_lock = READ_ONCE(clk_info.max_lock);
++	int target = R8S_SWEEP_G3D_RECOVERY_KHZ;
++	int max_lock = gpex_clock_get_max_lock();
+ 	int ret;
+ 
+ 	gpex_pm_lock();
+diff --git a/drivers/gpu/arm/exynos/include/gpex_clock.h b/drivers/gpu/arm/exynos/include/gpex_clock.h
+index 12373ce..18826fa 100644
+--- a/drivers/gpu/arm/exynos/include/gpex_clock.h
++++ b/drivers/gpu/arm/exynos/include/gpex_clock.h
+@@ -74,8 +74,14 @@ int gpex_clock_prepare_runtime_off(void);
+ #if defined(CONFIG_MODEL_R8S) && defined(CONFIG_MALI_EXYNOS_CLOCK)
+ /* Called with the GPU clock mutex held. */
+ int gpex_clock_prepare_ifpo_off(void);
++/* The timeout can be reported with GPU interrupts disabled. */
++void gpex_clock_note_gpu_timeout(void);
++/* Called from the reset worker with the GPU powered and no GPU locks held. */
++void gpex_clock_restore_safe_rate(void);
+ #else
+ static inline int gpex_clock_prepare_ifpo_off(void) { return 0; }
++static inline void gpex_clock_note_gpu_timeout(void) { }
++static inline void gpex_clock_restore_safe_rate(void) { }
+ #endif
+ 
+ /*************************************
+diff --git a/include/soc/samsung/exynos9830-r8s-sweep.h b/include/soc/samsung/exynos9830-r8s-sweep.h
+index c9db4fb..abbb72d 100644
+--- a/include/soc/samsung/exynos9830-r8s-sweep.h
++++ b/include/soc/samsung/exynos9830-r8s-sweep.h
+@@ -6,5 +6,6 @@
+ #define R8S_SWEEP_PRIME_NATIVE_KHZ	3016000U
+ #define R8S_SWEEP_G3D_KHZ	1196000U
+ #define R8S_SWEEP_G3D_BASE_KHZ	897000U
++#define R8S_SWEEP_G3D_RECOVERY_KHZ	800000
+ 
+ #endif

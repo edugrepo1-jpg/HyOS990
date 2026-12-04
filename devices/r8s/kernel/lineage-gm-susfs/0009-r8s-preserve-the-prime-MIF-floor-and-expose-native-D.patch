@@ -1,0 +1,151 @@
+From 3b3373b444153a160c1685509094c4967eb6cb25 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Mon, 30 Nov 2026 17:36:06 -0300
+Subject: [PATCH 09/24] r8s: preserve the prime MIF floor and expose native
+ DVFS calibration
+
+---
+ drivers/cpufreq/exynos-acme.c      | 32 +++++++++++++++-------
+ drivers/soc/samsung/cal-if/fvmap.c | 44 ++++++++++++++++++++++++++++++
+ 2 files changed, 66 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/cpufreq/exynos-acme.c b/drivers/cpufreq/exynos-acme.c
+index c579be3..501d330 100644
+--- a/drivers/cpufreq/exynos-acme.c
++++ b/drivers/cpufreq/exynos-acme.c
+@@ -1393,29 +1393,40 @@ static int init_constraint_table_dt(struct exynos_cpufreq_domain *domain,
+ 					struct device_node *dn)
+ {
+ 	struct exynos_dm_freq *table;
+-	int size, index, c_index;
++	int size, rows, index, c_index, ret;
++	bool r8s_prime_mif;
+ 
+-	/*
+-	 * A DVFS Manager table row consists of CPU and MIF frequency
+-	 * value, the size of a row is 64bytes. Divide size in half when
+-	 * table is allocated.
+-	 */
+ 	size = of_property_count_u32_elems(dn, "table");
+ 	if (size < 0)
+ 		return size;
++	if (!size || size % 2)
++		return -EINVAL;
+ 
+-	table = kzalloc(sizeof(struct exynos_dm_freq) * size / 2, GFP_KERNEL);
++	rows = size / 2;
++	table = kcalloc(rows, sizeof(*table), GFP_KERNEL);
+ 	if (!table)
+ 		return -ENOMEM;
+ 
+-	of_property_read_u32_array(dn, "table", (unsigned int *)table, size);
++	ret = of_property_read_u32_array(dn, "table", (unsigned int *)table, size);
++	if (ret)
++		goto free_table;
++
++	r8s_prime_mif = IS_ENABLED(CONFIG_MODEL_R8S) && domain->dm_type == DM_CPU_CL2 &&
++		dm->c.dm_slave == DM_MIF && dm->c.constraint_type == CONSTRAINT_MIN;
++
+ 	for (index = 0; index < domain->table_size; index++) {
+ 		unsigned int freq = domain->freq_table[index].frequency;
+ 
+ 		if (freq == CPUFREQ_ENTRY_INVALID)
+ 			continue;
+ 
+-		for (c_index = 0; c_index < size / 2; c_index++) {
++		/* Keep the top memory floor for prime OPPs above the DT table. */
++		if (r8s_prime_mif && freq > table[0].master_freq) {
++			dm->c.freq_table[index].slave_freq = table[0].slave_freq;
++			continue;
++		}
++
++		for (c_index = 0; c_index < rows; c_index++) {
+ 			/* find row same or nearby frequency */
+ 			if (freq <= table[c_index].master_freq)
+ 				dm->c.freq_table[index].slave_freq
+@@ -1427,8 +1438,9 @@ static int init_constraint_table_dt(struct exynos_cpufreq_domain *domain,
+ 		}
+ 	}
+ 
++free_table:
+ 	kfree(table);
+-	return 0;
++	return ret;
+ }
+ 
+ static int init_dm(struct exynos_cpufreq_domain *domain,
+diff --git a/drivers/soc/samsung/cal-if/fvmap.c b/drivers/soc/samsung/cal-if/fvmap.c
+index bdd48a6..410c2a9 100644
+--- a/drivers/soc/samsung/cal-if/fvmap.c
++++ b/drivers/soc/samsung/cal-if/fvmap.c
+@@ -6,7 +6,11 @@
+ #include <linux/uaccess.h>
+ #include <linux/kobject.h>
+ #include <linux/mutex.h>
++#include <linux/seq_file.h>
+ #include <soc/samsung/cal-if.h>
++#if defined(CONFIG_MODEL_R8S) && defined(CONFIG_DEBUG_FS)
++#include <dt-bindings/clock/exynos9830.h>
++#endif
+ 
+ #include "fvmap.h"
+ #include "cmucal.h"
+@@ -688,6 +692,41 @@ static void fvmap_copy_from_sram(void __iomem *map_base, void __iomem *sram_base
+ 	}
+ }
+ 
++#if defined(CONFIG_MODEL_R8S) && defined(CONFIG_DEBUG_FS)
++static int r8s_fvmap_show(struct seq_file *seq, void *unused)
++{
++	static const unsigned int domains[] = { ACPM_DVFS_CPUCL2, ACPM_DVFS_G3D };
++	const struct fvmap_header *map = fvmap_base;
++	int domain, level;
++
++	for (domain = 0; domain < ARRAY_SIZE(domains); domain++) {
++		unsigned int index = GET_IDX(domains[domain]);
++		const struct rate_volt *rows;
++		const struct fvmap_header *header;
++		struct vclk *vclk;
++
++		if (index >= cmucal_get_list_size(ACPM_VCLK_TYPE))
++			return -ENODEV;
++		vclk = cmucal_get_node(domains[domain]);
++		if (!vclk)
++			return -ENODEV;
++		header = &map[index];
++		if (!header->num_of_lv || header->o_ratevolt >= FVMAP_SIZE ||
++		    header->o_ratevolt % __alignof__(*rows) ||
++		    header->num_of_lv > (FVMAP_SIZE - header->o_ratevolt) / sizeof(*rows))
++			return -EINVAL;
++
++		rows = (const void *)map + header->o_ratevolt;
++		seq_printf(seq, "%s kHz uV\n", vclk->name);
++		for (level = 0; level < header->num_of_lv; level++)
++			seq_printf(seq, "%u %u\n", rows[level].rate, rows[level].volt);
++	}
++
++	return 0;
++}
++DEFINE_SHOW_ATTRIBUTE(r8s_fvmap);
++#endif
++
+ int fvmap_init(void __iomem *sram_base)
+ {
+ 	void __iomem *map_base;
+@@ -697,11 +736,16 @@ int fvmap_init(void __iomem *sram_base)
+ #endif /* CONFIG_SEC_FACTORY */
+ 
+ 	map_base = kzalloc(FVMAP_SIZE, GFP_KERNEL);
++	if (!map_base)
++		return -ENOMEM;
+ 
+ 	fvmap_base = map_base;
+ 	sram_fvmap_base = sram_base;
+ 	pr_info("%s:fvmap initialize %p\n", __func__, sram_base);
+ 	fvmap_copy_from_sram(map_base, sram_base);
++#if defined(CONFIG_MODEL_R8S) && defined(CONFIG_DEBUG_FS)
++	debugfs_create_file("r8s_fvmap", 0400, NULL, NULL, &r8s_fvmap_fops);
++#endif
+ 
+ 	/* percent margin for each doamin at runtime */
+ 	kobj = kobject_create_and_add("percent_margin", power_kobj);

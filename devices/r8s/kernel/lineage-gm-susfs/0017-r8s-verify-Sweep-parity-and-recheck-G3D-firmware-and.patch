@@ -1,0 +1,105 @@
+From eadf337dbe2d989a73831e0fe7c3336b21068cdb Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Tue, 1 Dec 2026 15:13:02 -0300
+Subject: [PATCH 17/24] r8s: verify Sweep parity and recheck G3D firmware and
+ clock state
+
+---
+ drivers/gpu/arm/exynos/frontend/gpex_clock.c | 27 +++++++++++++++-----
+ drivers/soc/samsung/cal-if/cal-if.c          |  5 ++++
+ drivers/soc/samsung/cal-if/fvmap.c           | 13 +++++++---
+ 3 files changed, 35 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/gpu/arm/exynos/frontend/gpex_clock.c b/drivers/gpu/arm/exynos/frontend/gpex_clock.c
+index 9d1cf6d..61d141f 100644
+--- a/drivers/gpu/arm/exynos/frontend/gpex_clock.c
++++ b/drivers/gpu/arm/exynos/frontend/gpex_clock.c
+@@ -480,18 +480,31 @@ bool gpex_clock_note_gpu_fault(void)
+ 	return true;
+ }
+ 
++static bool gpex_clock_native_rate_confirmed(int ceiling)
++{
++	int clock = 0;
++
++	gpex_pm_lock();
++	if (gpex_pm_get_status(false) && !cal_r8s_sweep_g3d_active())
++		clock = cal_r8s_g3d_rate_khz();
++	gpex_pm_unlock();
++
++	return clock > 0 && clock <= ceiling;
++}
++
+ void gpex_clock_restore_safe_rate(void)
+ {
+-	int ret;
++	int ceiling, ret;
++
++	if (!READ_ONCE(sweep_gpu_fault))
++		return;
+ 
+-	if (!READ_ONCE(sweep_gpu_fault) ||
+-	    (!cal_r8s_sweep_g3d_active() &&
+-	     READ_ONCE(clk_info.cur_clock) <= R8S_SWEEP_G3D_RECOVERY_KHZ))
++	ceiling = gpex_clock_get_max_lock();
++	if (gpex_clock_native_rate_confirmed(ceiling))
+ 		return;
+ 
+-	ret = gpex_clock_set(R8S_SWEEP_G3D_RECOVERY_KHZ);
+-	if (!ret && (cal_r8s_sweep_g3d_active() ||
+-	     READ_ONCE(clk_info.cur_clock) > R8S_SWEEP_G3D_RECOVERY_KHZ))
++	ret = gpex_clock_set(ceiling);
++	if (!ret && !gpex_clock_native_rate_confirmed(gpex_clock_get_max_lock()))
+ 		ret = -EAGAIN;
+ 	if (ret)
+ 		pr_warn_ratelimited("r8s Sweep: GPU clock recovery failed (%d)\n", ret);
+diff --git a/drivers/soc/samsung/cal-if/cal-if.c b/drivers/soc/samsung/cal-if/cal-if.c
+index 869795d..9d8add7 100644
+--- a/drivers/soc/samsung/cal-if/cal-if.c
++++ b/drivers/soc/samsung/cal-if/cal-if.c
+@@ -126,6 +126,11 @@ static int r8s_sweep_g3d_enter(struct vclk *vclk)
+ 	if (ret)
+ 		return ret;
+ 
++	if (!fvmap_r8s_sweep_g3d_ready()) {
++		ret = -EIO;
++		goto restore_acpm;
++	}
++
+ 	native->rate = R8S_SWEEP_G3D_BASE_KHZ * 1000UL;
+ 	ret = ra_get_integer_pll(PLL_G3D, native);
+ 	if (ret || ra_recalc_rate(CLK_BLK_G3D_UID_GPU_IPCLKPORT_CLK) != native->rate) {
+diff --git a/drivers/soc/samsung/cal-if/fvmap.c b/drivers/soc/samsung/cal-if/fvmap.c
+index 092b523..22a527c 100644
+--- a/drivers/soc/samsung/cal-if/fvmap.c
++++ b/drivers/soc/samsung/cal-if/fvmap.c
+@@ -608,11 +608,16 @@ static const struct attribute_group asv_g_spec_grp = {
+ #endif /* CONFIG_SEC_FACTORY */
+ 
+ #if defined(CONFIG_MODEL_R8S)
+-static bool r8s_sweep_g3d_voltage_ready;
++static struct rate_volt __iomem *r8s_sweep_g3d_row;
++static u32 r8s_sweep_g3d_planned_uv;
+ 
+ bool fvmap_r8s_sweep_g3d_ready(void)
+ {
+-	return READ_ONCE(r8s_sweep_g3d_voltage_ready);
++	/* Pair with publication of the planned voltage at FVMAP initialization. */
++	struct rate_volt __iomem *row = smp_load_acquire(&r8s_sweep_g3d_row);
++
++	return row && readl(&row->rate) == R8S_SWEEP_G3D_BASE_KHZ &&
++	       readl(&row->volt) == r8s_sweep_g3d_planned_uv;
+ }
+ 
+ static u32 r8s_sweep_g3d_voltage(u32 base_khz, u32 base_uv, u32 next_khz, u32 next_uv)
+@@ -661,7 +666,9 @@ static void r8s_sweep_g3d_fvmap(void __iomem *sram, struct vclk *vclk,
+ 		return;
+ 	}
+ 
+-	WRITE_ONCE(r8s_sweep_g3d_voltage_ready, true);
++	r8s_sweep_g3d_planned_uv = target_uv;
++	/* Publish the expected voltage before readers can inspect the row. */
++	smp_store_release(&r8s_sweep_g3d_row, rows);
+ 	pr_info("r8s Sweep: G3D firmware level %u kHz, voltage %u -> %u uV\n",
+ 		base_khz, base_uv, target_uv);
+ }

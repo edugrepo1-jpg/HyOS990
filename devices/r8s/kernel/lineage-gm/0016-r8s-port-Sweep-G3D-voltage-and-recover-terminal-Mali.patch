@@ -1,0 +1,222 @@
+From 18eadffb45d19418e5a4da7fd309a44142ff5114 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Tue, 1 Dec 2026 15:00:12 -0300
+Subject: [PATCH 16/22] r8s: port Sweep G3D voltage and recover terminal Mali
+ faults
+
+---
+ .../bv_r38p1/backend/gpu/mali_kbase_jm_hw.c   | 12 +++-
+ .../bv_r38p1/mmu/backend/mali_kbase_mmu_jm.c  | 19 ++++++
+ .../arm/exynos/backend/gpexbe_devicetree.c    |  3 +-
+ drivers/soc/samsung/cal-if/cal-if.c           |  3 +-
+ drivers/soc/samsung/cal-if/fvmap.c            | 63 +++++++++++++++++++
+ include/soc/samsung/exynos9830-r8s-sweep.h    |  3 +
+ 6 files changed, 98 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_jm_hw.c b/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_jm_hw.c
+index 1ff12ab..3e95a1e 100644
+--- a/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_jm_hw.c
++++ b/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_jm_hw.c
+@@ -433,12 +433,13 @@ void kbase_job_done(struct kbase_device *kbdev, u32 done)
+ 
+ #ifdef CONFIG_MODEL_R8S
+ 				if ((completion_code == BASE_JD_EVENT_JOB_READ_FAULT ||
+-				     completion_code == BASE_JD_EVENT_JOB_BUS_FAULT) &&
++				     completion_code == BASE_JD_EVENT_JOB_BUS_FAULT ||
++				     completion_code == BASE_JD_EVENT_DATA_INVALID_FAULT) &&
+ 				    gpex_clock_note_gpu_fault()) {
+ 					kbase_reg_write(kbdev,
+ 						JOB_CONTROL_REG(JOB_IRQ_CLEAR), done);
+ 					if (!kbase_reset_gpu_silent(kbdev))
+-						dev_err(kbdev->dev, "Sweep GPU read/bus fault 0x%x: immediate reset queued\n",
++						dev_err(kbdev->dev, "Sweep GPU job fault 0x%x: immediate reset queued\n",
+ 							completion_code);
+ 					return;
+ 				}
+@@ -1096,6 +1097,11 @@ static void kbasep_reset_timeout_worker(struct work_struct *data)
+ 
+ 	KBASE_KTRACE_ADD_JM(kbdev, JM_BEGIN_RESET_WORKER, NULL, NULL, 0u, 0);
+ 
++#ifdef CONFIG_MODEL_R8S
++	/* The pending reset keeps runtime suspend from gating the domain. */
++	gpex_clock_restore_safe_rate();
++#endif
++
+ 	/* Disable GPU hardware counters.
+ 	 * This call will block until counters are disabled.
+ 	 */
+@@ -1151,7 +1157,7 @@ static void kbasep_reset_timeout_worker(struct work_struct *data)
+ 	kbdev->irq_reset_flush = false;
+ 
+ #ifdef CONFIG_MODEL_R8S
+-	/* Return to a native clock before sending the GPU reset command. */
++	/* Retry once after draining any fault work that raced with reset. */
+ 	gpex_clock_restore_safe_rate();
+ #endif
+ 
+diff --git a/drivers/gpu/arm/bv_r38p1/mmu/backend/mali_kbase_mmu_jm.c b/drivers/gpu/arm/bv_r38p1/mmu/backend/mali_kbase_mmu_jm.c
+index 2442149..1b2c3b1 100644
+--- a/drivers/gpu/arm/bv_r38p1/mmu/backend/mali_kbase_mmu_jm.c
++++ b/drivers/gpu/arm/bv_r38p1/mmu/backend/mali_kbase_mmu_jm.c
+@@ -30,6 +30,11 @@
+ #include <mali_kbase_as_fault_debugfs.h>
+ #include <mmu/mali_kbase_mmu_internal.h>
+ 
++#ifdef CONFIG_MODEL_R8S
++#include <gpex_clock.h>
++#include <mali_kbase_reset_gpu.h>
++#endif
++
+ void kbase_mmu_get_as_setup(struct kbase_mmu_table *mmut,
+ 		struct kbase_mmu_setup * const setup)
+ {
+@@ -143,6 +148,20 @@ void kbase_mmu_report_fault_and_kill(struct kbase_context *kctx,
+ 		source_id,
+ 		kctx->pid);
+ 
++#ifdef CONFIG_MODEL_R8S
++	/* Terminal faults can precede any error reported by a job slot. */
++	switch (exception_type & AS_FAULTSTATUS_EXCEPTION_CODE_MASK) {
++	case AS_FAULTSTATUS_EXCEPTION_CODE_TRANSLATION_FAULT:
++	case AS_FAULTSTATUS_EXCEPTION_CODE_TRANSTAB_BUS_FAULT:
++	case AS_FAULTSTATUS_EXCEPTION_CODE_ADDRESS_SIZE_FAULT:
++		if (gpex_clock_note_gpu_fault() && !kbase_reset_gpu_silent(kbdev))
++			dev_err(kbdev->dev, "Sweep GPU terminal MMU fault: immediate reset queued\n");
++		break;
++	default:
++		break;
++	}
++#endif
++
+ 	/* hardware counters dump fault handling */
+ 	spin_lock_irqsave(&kbdev->hwcnt.lock, flags);
+ 	if ((kbdev->hwcnt.kctx) && (kbdev->hwcnt.kctx->as_nr == as_no) &&
+diff --git a/drivers/gpu/arm/exynos/backend/gpexbe_devicetree.c b/drivers/gpu/arm/exynos/backend/gpexbe_devicetree.c
+index 40ccecf..4e55840 100644
+--- a/drivers/gpu/arm/exynos/backend/gpexbe_devicetree.c
++++ b/drivers/gpu/arm/exynos/backend/gpexbe_devicetree.c
+@@ -316,7 +316,8 @@ static void r8s_sweep_gpu_table(void)
+ 
+ 	/* Publish the high OPP only once its ACPM base has been confirmed. */
+ 	dt_info.gpu_max_clock = 800000;
+-	if (!clock_table || !clqos_table || dt_info.gpu_dvfs_table_size.row < 2 ||
++	if (!fvmap_r8s_sweep_g3d_ready() ||
++	    !clock_table || !clqos_table || dt_info.gpu_dvfs_table_size.row < 2 ||
+ 	    dt_info.gpu_cl_pmqos_table_size.row < 2 ||
+ 	    (clock_table[0].clock != 832000 && clock_table[0].clock != R8S_SWEEP_G3D_KHZ) ||
+ 	    clqos_table[0].clock != clock_table[0].clock ||
+diff --git a/drivers/soc/samsung/cal-if/cal-if.c b/drivers/soc/samsung/cal-if/cal-if.c
+index a42e37c..869795d 100644
+--- a/drivers/soc/samsung/cal-if/cal-if.c
++++ b/drivers/soc/samsung/cal-if/cal-if.c
+@@ -110,7 +110,8 @@ static int r8s_sweep_g3d_enter(struct vclk *vclk)
+ 	unsigned long previous;
+ 	int ret;
+ 
+-	if (!vclk || !vclk->lut || vclk->lut[0].rate != R8S_SWEEP_G3D_BASE_KHZ ||
++	if (!fvmap_r8s_sweep_g3d_ready() ||
++	    !vclk || !vclk->lut || vclk->lut[0].rate != R8S_SWEEP_G3D_BASE_KHZ ||
+ 	    vclk->max_freq != R8S_SWEEP_G3D_BASE_KHZ)
+ 		return -EINVAL;
+ 	if (READ_ONCE(r8s_g3d_override_active)) {
+diff --git a/drivers/soc/samsung/cal-if/fvmap.c b/drivers/soc/samsung/cal-if/fvmap.c
+index 38158f7..092b523 100644
+--- a/drivers/soc/samsung/cal-if/fvmap.c
++++ b/drivers/soc/samsung/cal-if/fvmap.c
+@@ -608,6 +608,64 @@ static const struct attribute_group asv_g_spec_grp = {
+ #endif /* CONFIG_SEC_FACTORY */
+ 
+ #if defined(CONFIG_MODEL_R8S)
++static bool r8s_sweep_g3d_voltage_ready;
++
++bool fvmap_r8s_sweep_g3d_ready(void)
++{
++	return READ_ONCE(r8s_sweep_g3d_voltage_ready);
++}
++
++static u32 r8s_sweep_g3d_voltage(u32 base_khz, u32 base_uv, u32 next_khz, u32 next_uv)
++{
++	u32 slope, target_uv;
++
++	if (base_khz != R8S_SWEEP_G3D_BASE_KHZ || !next_khz ||
++	    next_khz >= base_khz || base_uv < 600000 ||
++	    base_uv >= R8S_SWEEP_G3D_MAX_UV || !next_uv || next_uv > base_uv)
++		return 0;
++
++	slope = (base_uv - next_uv) * 1000U / (base_khz - next_khz);
++	slope = slope ? min(slope, 5000U) : 250U;
++	target_uv = base_uv + R8S_SWEEP_G3D_TRIM_UV +
++		    slope * (R8S_SWEEP_G3D_KHZ - base_khz) / 1000U;
++	return min(R8S_SWEEP_G3D_MAX_UV, roundup(target_uv, (u32)STEP_UV));
++}
++
++static void r8s_sweep_g3d_fvmap(void __iomem *sram, struct vclk *vclk,
++			       const struct fvmap_header *h)
++{
++	struct rate_volt __iomem *rows;
++	u32 base_khz, base_uv, next_khz, target_uv;
++
++	if (!vclk->lut || vclk->num_rates < 2 || h->num_of_lv != vclk->num_rates ||
++	    h->num_of_pll != 1 || h->o_ratevolt % sizeof(u32) ||
++	    h->o_ratevolt > FVMAP_SIZE - h->num_of_lv * sizeof(*rows))
++		return;
++
++	rows = sram + h->o_ratevolt;
++	base_khz = readl(&rows[0].rate);
++	base_uv = readl(&rows[0].volt);
++	next_khz = readl(&rows[1].rate);
++	if (base_khz != vclk->lut[0].rate || next_khz != vclk->lut[1].rate)
++		return;
++
++	target_uv = r8s_sweep_g3d_voltage(base_khz, base_uv, next_khz,
++					  readl(&rows[1].volt));
++	if (!target_uv)
++		return;
++
++	/* Sweep's PLL mode raises the voltage of the existing firmware level. */
++	writel(target_uv, &rows[0].volt);
++	if (readl(&rows[0].volt) != target_uv || readl(&rows[0].rate) != base_khz) {
++		writel(base_uv, &rows[0].volt);
++		return;
++	}
++
++	WRITE_ONCE(r8s_sweep_g3d_voltage_ready, true);
++	pr_info("r8s Sweep: G3D firmware level %u kHz, voltage %u -> %u uV\n",
++		base_khz, base_uv, target_uv);
++}
++
+ static unsigned long r8s_pms_khz(u32 pms)
+ {
+ 	u32 p = (pms >> 8) & 0x3f;
+@@ -771,6 +829,11 @@ static void fvmap_copy_from_sram(void __iomem *map_base, void __iomem *sram_base
+ 					      (const struct fvmap_header *)&fvmap_header[i]);
+ 			if (vclk->max_freq != R8S_SWEEP_PRIME_KHZ)
+ 				pr_warn("r8s Sweep: prime firmware row did not pass validation\n");
++		} else if (vclk->id == ACPM_DVFS_G3D) {
++			r8s_sweep_g3d_fvmap(sram_base, vclk,
++					    (const struct fvmap_header *)&fvmap_header[i]);
++			if (!fvmap_r8s_sweep_g3d_ready())
++				pr_warn("r8s Sweep: G3D firmware voltage did not pass validation\n");
+ 		}
+ #endif
+ 		for (j = 0; j < fvmap_header[i].num_of_lv; j++) {
+diff --git a/include/soc/samsung/exynos9830-r8s-sweep.h b/include/soc/samsung/exynos9830-r8s-sweep.h
+index 9a05592..c4c430a 100644
+--- a/include/soc/samsung/exynos9830-r8s-sweep.h
++++ b/include/soc/samsung/exynos9830-r8s-sweep.h
+@@ -8,12 +8,15 @@
+ #define R8S_SWEEP_G3D_BASE_KHZ	897000U
+ #define R8S_SWEEP_G3D_RECOVERY_KHZ	800000
+ #define R8S_SWEEP_G3D_SUSPEND_KHZ	377000
++#define R8S_SWEEP_G3D_TRIM_UV		50000U
++#define R8S_SWEEP_G3D_MAX_UV		1100000U
+ 
+ #ifdef CONFIG_MODEL_R8S
+ #include <linux/types.h>
+ 
+ bool cal_r8s_sweep_g3d_active(void);
+ int cal_r8s_g3d_rate_khz(void);
++bool fvmap_r8s_sweep_g3d_ready(void);
+ #endif
+ 
+ #endif

@@ -1,0 +1,238 @@
+From 64709d443c140535f44bb1efb953f3f72b886c2d Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Mon, 30 Nov 2026 14:21:04 -0300
+Subject: [PATCH 04/24] mali: validate the GPEX clock table range before
+ indexing
+
+---
+ drivers/gpu/arm/exynos/frontend/gpex_clock.c  | 37 ++++++++----
+ .../arm/exynos/frontend/gpex_clock_internal.h |  1 +
+ .../arm/exynos/frontend/gpex_clock_sysfs.c    | 59 +++++++++++--------
+ 3 files changed, 61 insertions(+), 36 deletions(-)
+
+diff --git a/drivers/gpu/arm/exynos/frontend/gpex_clock.c b/drivers/gpu/arm/exynos/frontend/gpex_clock.c
+index a3caf26..eb2be68 100644
+--- a/drivers/gpu/arm/exynos/frontend/gpex_clock.c
++++ b/drivers/gpu/arm/exynos/frontend/gpex_clock.c
+@@ -162,6 +162,17 @@ err:
+ 	return ret;
+ }
+ 
++int gpex_clock_get_table_bounds(int *max_idx, int *min_idx)
++{
++	*max_idx = gpex_clock_get_table_idx(gpex_clock_get_max_clock());
++	*min_idx = gpex_clock_get_table_idx(gpex_clock_get_min_clock());
++
++	if (*max_idx < 0 || *min_idx < *max_idx)
++		return -EINVAL;
++
++	return 0;
++}
++
+ int gpex_get_valid_gpu_clock(int clock, bool is_round_up)
+ {
+ 	int i, min_clock_idx, max_clock_idx;
+@@ -170,23 +181,23 @@ int gpex_get_valid_gpu_clock(int clock, bool is_round_up)
+ 	if (clock == 0)
+ 		return 0;
+ 
+-	min_clock_idx = gpex_clock_get_table_idx(gpex_clock_get_min_clock());
+-	max_clock_idx = gpex_clock_get_table_idx(gpex_clock_get_max_clock());
++	if (gpex_clock_get_table_bounds(&max_clock_idx, &min_clock_idx))
++		return -EINVAL;
+ 
+-	if ((clock - gpex_clock_get_min_clock()) < 0)
++	if (clock < gpex_clock_get_min_clock())
+ 		return clk_info.table[min_clock_idx].clock;
+ 
+ 	if (is_round_up) {
+ 		/* Round Up if min lock sequence */
+ 		/* ex) invalid input 472Mhz -> valid min lock 400Mhz?500Mhz? -> min lock = 500Mhz */
+ 		for (i = min_clock_idx; i >= max_clock_idx; i--)
+-			if (clock - (int)(clk_info.table[i].clock) <= 0)
++			if (clk_info.table[i].clock && clock <= (int)clk_info.table[i].clock)
+ 				return clk_info.table[i].clock;
+ 	} else {
+ 		/* Round Down if max lock sequence. */
+ 		/* ex) invalid input 472Mhz -> valid max lock 400Mhz?500Mhz? -> max lock = 400Mhz */
+ 		for (i = max_clock_idx; i <= min_clock_idx; i++)
+-			if (clock - (int)(clk_info.table[i].clock) >= 0)
++			if (clk_info.table[i].clock && clock >= (int)clk_info.table[i].clock)
+ 				return clk_info.table[i].clock;
+ 	}
+ 
+@@ -197,13 +208,15 @@ int gpex_clock_update_time_in_state(int clock)
+ {
+ 	u64 current_time;
+ 	int level = gpex_clock_get_table_idx(clock);
++	int max_clk_idx, min_clk_idx;
+ 
+ 	if (clk_info.prev_time_in_state_time == 0)
+ 		clk_info.prev_time_in_state_time = get_jiffies_64();
+ 
+ 	current_time = get_jiffies_64();
+-	if ((level >= gpex_clock_get_table_idx(clk_info.gpu_max_clock)) &&
+-	    (level <= gpex_clock_get_table_idx(clk_info.gpu_min_clock))) {
++	if (level >= 0 &&
++	    !gpex_clock_get_table_bounds(&max_clk_idx, &min_clk_idx) &&
++	    level >= max_clk_idx && level <= min_clk_idx) {
+ 		clk_info.table[level].time += current_time - clk_info.prev_time_in_state_time;
+ 		clk_info.table[level].time_busy +=
+ 			(u64)((current_time - clk_info.prev_time_in_state_time)
+@@ -267,8 +280,12 @@ static int gpex_clock_set_helper(int clock)
+ int gpex_clock_init_time_in_state(void)
+ {
+ 	int i;
+-	int max_clk_idx = gpex_clock_get_table_idx(clk_info.gpu_max_clock);
+-	int min_clk_idx = gpex_clock_get_table_idx(clk_info.gpu_min_clock);
++	int max_clk_idx, min_clk_idx;
++	int ret;
++
++	ret = gpex_clock_get_table_bounds(&max_clk_idx, &min_clk_idx);
++	if (ret)
++		return ret;
+ 
+ 	for (i = max_clk_idx; i <= min_clk_idx; i++) {
+ 		clk_info.table[i].time = 0;
+@@ -341,7 +358,7 @@ int gpex_clock_get_table_idx(int clock)
+ {
+ 	int i;
+ 
+-	if (clock < clk_info.gpu_min_clock)
++	if (!clk_info.table || clock <= 0 || clock < clk_info.gpu_min_clock)
+ 		return -1;
+ 
+ 	for (i = 0; i < clk_info.table_size; i++) {
+diff --git a/drivers/gpu/arm/exynos/frontend/gpex_clock_internal.h b/drivers/gpu/arm/exynos/frontend/gpex_clock_internal.h
+index 941ed19..854901c 100644
+--- a/drivers/gpu/arm/exynos/frontend/gpex_clock_internal.h
++++ b/drivers/gpu/arm/exynos/frontend/gpex_clock_internal.h
+@@ -55,6 +55,7 @@ struct _clock_info {
+ 
+ int gpex_clock_sysfs_init(struct _clock_info *_clk_info);
+ 
++int gpex_clock_get_table_bounds(int *max_idx, int *min_idx);
+ int gpex_clock_update_time_in_state(int clock);
+ int gpex_clock_init_time_in_state(void);
+ 
+diff --git a/drivers/gpu/arm/exynos/frontend/gpex_clock_sysfs.c b/drivers/gpu/arm/exynos/frontend/gpex_clock_sysfs.c
+index 34d0685..c1a2e2f 100644
+--- a/drivers/gpu/arm/exynos/frontend/gpex_clock_sysfs.c
++++ b/drivers/gpu/arm/exynos/frontend/gpex_clock_sysfs.c
+@@ -72,19 +72,18 @@ CREATE_SYSFS_DEVICE_WRITE_FUNCTION(set_clock)
+ 
+ GPEX_STATIC int gpu_get_asv_table(char *buf, size_t buf_size)
+ {
+-	int i = 0;
+-	int len = 0;
+-	int min_clock_idx = 0;
++	int i, len;
++	int max_clock_idx, min_clock_idx;
+ 
+-	if (buf == NULL)
++	if (!buf || gpex_clock_get_table_bounds(&max_clock_idx, &min_clock_idx))
+ 		return 0;
+ 
+-	len += snprintf(buf + len, buf_size - len, "GPU, vol\n");
++	len = scnprintf(buf, buf_size, "GPU, vol\n");
+ 
+-	min_clock_idx = gpex_clock_get_table_idx(clk_info->gpu_min_clock);
+-
+-	for (i = gpex_clock_get_table_idx(clk_info->gpu_max_clock); i <= min_clock_idx; i++) {
+-		len += snprintf(buf + len, buf_size - len, "%d, %7d\n", clk_info->table[i].clock,
++	for (i = max_clock_idx; i <= min_clock_idx; i++) {
++		if (!clk_info->table[i].clock)
++			continue;
++		len += scnprintf(buf + len, buf_size - len, "%d, %7d\n", clk_info->table[i].clock,
+ 				clk_info->table[i].voltage);
+ 	}
+ 
+@@ -112,13 +111,17 @@ CREATE_SYSFS_DEVICE_READ_FUNCTION(show_asv_table)
+ GPEX_STATIC ssize_t show_time_in_state(char *buf)
+ {
+ 	ssize_t ret = 0;
+-	int i;
++	int i, max_clock_idx, min_clock_idx;
++
++	if (gpex_clock_get_table_bounds(&max_clock_idx, &min_clock_idx))
++		return -EINVAL;
+ 
+ 	gpex_clock_update_time_in_state(gpex_pm_get_status(true) * clk_info->cur_clock);
+ 
+-	for (i = gpex_clock_get_table_idx(clk_info->gpu_min_clock);
+-	     i >= gpex_clock_get_table_idx(clk_info->gpu_max_clock); i--) {
+-		ret += snprintf(buf + ret, PAGE_SIZE - ret, "%d %llu %llu\n",
++	for (i = min_clock_idx; i >= max_clock_idx; i--) {
++		if (!clk_info->table[i].clock)
++			continue;
++		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "%d %llu %llu\n",
+ 				clk_info->table[i].clock, clk_info->table[i].time,
+ 				clk_info->table[i].time_busy / 100);
+ 	}
+@@ -135,7 +138,10 @@ CREATE_SYSFS_DEVICE_READ_FUNCTION(show_time_in_state)
+ 
+ GPEX_STATIC ssize_t reset_time_in_state(const char *buf, size_t count)
+ {
+-	gpex_clock_init_time_in_state();
++	int ret = gpex_clock_init_time_in_state();
++
++	if (ret)
++		return ret;
+ 
+ 	return count;
+ }
+@@ -160,7 +166,8 @@ GPEX_STATIC ssize_t set_max_lock_dvfs(const char *buf, size_t count)
+ 		clock = gpex_get_valid_gpu_clock(clock, false);
+ 
+ 		ret = gpex_clock_get_table_idx(clock);
+-		if ((ret < gpex_clock_get_table_idx(gpex_clock_get_max_clock())) ||
++		if (ret < 0 ||
++		    (ret < gpex_clock_get_table_idx(gpex_clock_get_max_clock())) ||
+ 		    (ret > gpex_clock_get_table_idx(gpex_clock_get_min_clock()))) {
+ 			GPU_LOG(MALI_EXYNOS_WARNING, "%s: invalid clock value (%d)\n", __func__,
+ 				clock);
+@@ -254,7 +261,8 @@ GPEX_STATIC ssize_t set_min_lock_dvfs(const char *buf, size_t count)
+ 		clock = gpex_get_valid_gpu_clock(clock, true);
+ 
+ 		ret = gpex_clock_get_table_idx(clock);
+-		if ((ret < gpex_clock_get_table_idx(gpex_clock_get_max_clock())) ||
++		if (ret < 0 ||
++		    (ret < gpex_clock_get_table_idx(gpex_clock_get_max_clock())) ||
+ 		    (ret > gpex_clock_get_table_idx(gpex_clock_get_min_clock()))) {
+ 			GPU_LOG(MALI_EXYNOS_WARNING, "%s: invalid clock value (%d)\n", __func__,
+ 				clock);
+@@ -348,7 +356,8 @@ GPEX_STATIC ssize_t set_mm_min_lock_dvfs(const char *buf, size_t count)
+ 		clock = gpex_get_valid_gpu_clock(clock, true);
+ 
+ 		ret = gpex_clock_get_table_idx(clock);
+-		if ((ret < gpex_clock_get_table_idx(gpex_clock_get_max_clock())) ||
++		if (ret < 0 ||
++		    (ret < gpex_clock_get_table_idx(gpex_clock_get_max_clock())) ||
+ 		    (ret > gpex_clock_get_table_idx(gpex_clock_get_min_clock()))) {
+ 			GPU_LOG(MALI_EXYNOS_WARNING, "%s: invalid clock value (%d)\n", __func__,
+ 				clock);
+@@ -454,17 +463,15 @@ CREATE_SYSFS_DEVICE_READ_FUNCTION(show_min_lock_status)
+ GPEX_STATIC ssize_t show_gpu_freq_table(char *buf)
+ {
+ 	ssize_t ret = 0;
+-	int i = 0;
++	int i, max_clock_idx, min_clock_idx;
+ 
+-	/* TODO: find a better way to make sure this table is initialized...
+-	 * May be freq table should be initializesd even if DVFS is disabled?
+-	 * */
+-	if (!clk_info->table)
+-		return ret;
++	if (gpex_clock_get_table_bounds(&max_clock_idx, &min_clock_idx))
++		return 0;
+ 
+-	for (i = gpex_clock_get_table_idx(clk_info->gpu_min_clock);
+-	     i >= gpex_clock_get_table_idx(clk_info->gpu_max_clock); i--) {
+-		ret += snprintf(buf + ret, PAGE_SIZE - ret, "%d ", clk_info->table[i].clock);
++	for (i = min_clock_idx; i >= max_clock_idx; i--) {
++		if (!clk_info->table[i].clock)
++			continue;
++		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "%d ", clk_info->table[i].clock);
+ 	}
+ 
+ 	if (ret < PAGE_SIZE - 1) {

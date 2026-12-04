@@ -26,8 +26,8 @@ hyos_check_dependencies kernel build
 # (platforms/<platform>/platform.conf, devices/<device>/device.conf).
 hyos_load_device "$device" || exit 1
 kernel_url=$(hyos_catalog KERNEL_URL) kernel_commit=$(hyos_catalog KERNEL_COMMIT)
-series_dir="$root/$HYOS_PLAT_KERNEL_PATCHES"
-src="$HYOS_OUT_DIR/kernel/$HYOS_PLAT_KERNEL_TREE"
+series_dir="$root/${HYOS_DEV_KERNEL_PATCHES:-$HYOS_PLAT_KERNEL_PATCHES}"
+src="$HYOS_OUT_DIR/kernel/${HYOS_DEV_KERNEL_TREE:-$HYOS_PLAT_KERNEL_TREE}"
 variant=$device
 (( loader )) && variant=$device-loader
 build="$HYOS_OUT_DIR/kernel/build-lineage/$variant"

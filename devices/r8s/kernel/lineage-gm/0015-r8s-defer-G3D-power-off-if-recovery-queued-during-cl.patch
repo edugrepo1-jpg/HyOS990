@@ -1,0 +1,40 @@
+From 22d06584e4ff7a8b3145e1cda0f49b44ba4bd8b8 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Tue, 1 Dec 2026 14:19:45 -0300
+Subject: [PATCH 15/22] r8s: defer G3D power off if recovery queued during
+ clock change
+
+---
+ drivers/gpu/arm/exynos/frontend/gpex_pm.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/drivers/gpu/arm/exynos/frontend/gpex_pm.c b/drivers/gpu/arm/exynos/frontend/gpex_pm.c
+index bf915d4..5ad5901 100644
+--- a/drivers/gpu/arm/exynos/frontend/gpex_pm.c
++++ b/drivers/gpu/arm/exynos/frontend/gpex_pm.c
+@@ -47,6 +47,10 @@
+ 
+ #include <gpexwa_wakeup_clock.h>
+ 
++#if defined(CONFIG_MODEL_R8S) && defined(CONFIG_MALI_DDK_VALHALL_R38P1)
++#include <mali_kbase_reset_gpu.h>
++#endif
++
+ #if IS_ENABLED(CONFIG_MALI_EXYNOS_SECURE_RENDERING_ARM) && IS_ENABLED(CONFIG_SOC_S5E8825)
+ #include <soc/samsung/exynos-smc.h>
+ #endif
+@@ -374,6 +378,14 @@ int gpex_pm_runtime_off_prepare(struct device *dev)
+ 		gpex_dvfs_start();
+ 		return -EBUSY;
+ 	}
++#if defined(CONFIG_MALI_DDK_VALHALL_R38P1) && !MALI_USE_CSF
++	/* A fault IRQ may have queued recovery during the clock change. */
++	if (kbase_reset_gpu_is_active(dev_get_drvdata(dev))) {
++		gpex_clock_runtime_resume();
++		gpex_dvfs_start();
++		return -EBUSY;
++	}
++#endif
+ #else
+ 	gpex_clock_prepare_runtime_off();
+ 	gpexwa_wakeup_clock_set();

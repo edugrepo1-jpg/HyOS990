@@ -1,0 +1,603 @@
+From 16e59a595853a4890ae9666a579988217208f972 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Tue, 1 Dec 2026 14:17:47 -0300
+Subject: [PATCH 14/22] r8s: recover early Mali faults and verify native clock
+ before G3D suspend
+
+---
+ .../bv_r38p1/backend/gpu/mali_kbase_jm_hw.c   | 13 ++++
+ .../backend/gpu/mali_kbase_js_backend.c       |  2 +-
+ .../bv_r38p1/backend/gpu/mali_kbase_pm_defs.h |  2 +-
+ drivers/gpu/arm/bv_r38p1/mali_kbase_config.h  |  3 +-
+ .../gpu/arm/bv_r38p1/mali_kbase_core_linux.c  | 14 +++-
+ .../bv_r38p1/mmu/mali_kbase_mmu_hw_direct.c   |  2 +-
+ .../devicetree/mali_kbase_runtime_pm.c        |  3 +-
+ .../platform/meson/mali_kbase_runtime_pm.c    |  3 +-
+ .../arm/exynos/frontend/dummy/gpex_pm_dummy.c |  4 +-
+ drivers/gpu/arm/exynos/frontend/gpex_clock.c  | 76 ++++++++++++++++---
+ drivers/gpu/arm/exynos/frontend/gpex_dvfs.c   | 54 +++++++------
+ drivers/gpu/arm/exynos/frontend/gpex_pm.c     | 20 ++++-
+ drivers/gpu/arm/exynos/include/gpex_clock.h   |  9 ++-
+ drivers/gpu/arm/exynos/include/gpex_pm.h      |  2 +-
+ .../arm/exynos/mali_exynos_kbase_entrypoint.c |  7 ++
+ drivers/soc/samsung/cal-if/cal-if.c           | 10 +++
+ include/soc/samsung/exynos9830-r8s-sweep.h    |  8 ++
+ 17 files changed, 184 insertions(+), 48 deletions(-)
+
+diff --git a/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_jm_hw.c b/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_jm_hw.c
+index 50c5e16..1ff12ab 100644
+--- a/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_jm_hw.c
++++ b/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_jm_hw.c
+@@ -431,6 +431,19 @@ void kbase_job_done(struct kbase_device *kbdev, u32 done)
+ 				completion_code = kbase_reg_read(kbdev,
+ 					JOB_SLOT_REG(i, JS_STATUS));
+ 
++#ifdef CONFIG_MODEL_R8S
++				if ((completion_code == BASE_JD_EVENT_JOB_READ_FAULT ||
++				     completion_code == BASE_JD_EVENT_JOB_BUS_FAULT) &&
++				    gpex_clock_note_gpu_fault()) {
++					kbase_reg_write(kbdev,
++						JOB_CONTROL_REG(JOB_IRQ_CLEAR), done);
++					if (!kbase_reset_gpu_silent(kbdev))
++						dev_err(kbdev->dev, "Sweep GPU read/bus fault 0x%x: immediate reset queued\n",
++							completion_code);
++					return;
++				}
++#endif
++
+ 				if (completion_code == BASE_JD_EVENT_STOPPED) {
+ 					u64 job_head;
+ 
+diff --git a/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_js_backend.c b/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_js_backend.c
+index 174f459..00049ed 100644
+--- a/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_js_backend.c
++++ b/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_js_backend.c
+@@ -260,7 +260,7 @@ static enum hrtimer_restart timer_callback(struct hrtimer *timer)
+ 	if (reset_needed) {
+ 		dev_err(kbdev->dev, "JS: Job has been on the GPU for too long (JS_RESET_TICKS_SS/DUMPING timeout hit). Issuing GPU soft-reset to resolve.");
+ #ifdef CONFIG_MODEL_R8S
+-		gpex_clock_note_gpu_timeout();
++		gpex_clock_note_gpu_fault();
+ #endif
+ 
+ 		if (kbase_prepare_to_reset_gpu_locked(kbdev, RESET_FLAGS_NONE))
+diff --git a/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_pm_defs.h b/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_pm_defs.h
+index 5bd7d3d..a2cbe70 100644
+--- a/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_pm_defs.h
++++ b/drivers/gpu/arm/bv_r38p1/backend/gpu/mali_kbase_pm_defs.h
+@@ -439,7 +439,7 @@ struct kbase_pm_backend_data {
+ 	void (*callback_power_suspend)(struct kbase_device *kbdev);
+ 	void (*callback_power_resume)(struct kbase_device *kbdev);
+ 	int (*callback_power_runtime_on)(struct kbase_device *kbdev);
+-	void (*callback_power_runtime_off)(struct kbase_device *kbdev);
++	int (*callback_power_runtime_off)(struct kbase_device *kbdev);
+ 	int (*callback_power_runtime_idle)(struct kbase_device *kbdev);
+ 	int (*callback_soft_reset)(struct kbase_device *kbdev);
+ 	void (*callback_power_runtime_gpu_idle)(struct kbase_device *kbdev);
+diff --git a/drivers/gpu/arm/bv_r38p1/mali_kbase_config.h b/drivers/gpu/arm/bv_r38p1/mali_kbase_config.h
+index ecfdb28..fd3e44a 100644
+--- a/drivers/gpu/arm/bv_r38p1/mali_kbase_config.h
++++ b/drivers/gpu/arm/bv_r38p1/mali_kbase_config.h
+@@ -246,8 +246,9 @@ struct kbase_pm_callback_conf {
+ 	 *
+ 	 * For linux this callback will be called by the kernel runtime_suspend callback.
+ 	 * Note: for linux the kernel must have CONFIG_PM_RUNTIME enabled to use this feature.
++	 * Return 0 on success or a negative error to defer runtime suspend.
+ 	 */
+-	void (*power_runtime_off_callback)(struct kbase_device *kbdev);
++	int (*power_runtime_off_callback)(struct kbase_device *kbdev);
+ 
+ 	/** Callback for runtime power-on power management callback
+ 	 *
+diff --git a/drivers/gpu/arm/bv_r38p1/mali_kbase_core_linux.c b/drivers/gpu/arm/bv_r38p1/mali_kbase_core_linux.c
+index 6523e38..a675d85 100644
+--- a/drivers/gpu/arm/bv_r38p1/mali_kbase_core_linux.c
++++ b/drivers/gpu/arm/bv_r38p1/mali_kbase_core_linux.c
+@@ -5557,6 +5557,16 @@ static int kbase_device_runtime_suspend(struct device *dev)
+ 	dev_dbg(dev, "Callback %s\n", __func__);
+ 	KBASE_KTRACE_ADD(kbdev, PM_RUNTIME_SUSPEND_CALLBACK, NULL, 0);
+ 
++#if defined(CONFIG_MODEL_R8S) && !MALI_USE_CSF
++	if (kbase_reset_gpu_is_active(kbdev))
++		return -EBUSY;
++	if (kbdev->pm.backend.callback_power_runtime_off) {
++		ret = kbdev->pm.backend.callback_power_runtime_off(kbdev);
++		if (ret)
++			return ret;
++	}
++#endif
++
+ #if MALI_USE_CSF
+ 	ret = kbase_pm_handle_runtime_suspend(kbdev);
+ 	if (ret)
+@@ -5572,10 +5582,12 @@ static int kbase_device_runtime_suspend(struct device *dev)
+ 		kbase_devfreq_enqueue_work(kbdev, DEVFREQ_WORK_SUSPEND);
+ #endif
+ 
++#if !defined(CONFIG_MODEL_R8S) || MALI_USE_CSF
+ 	if (kbdev->pm.backend.callback_power_runtime_off) {
+-		kbdev->pm.backend.callback_power_runtime_off(kbdev);
++		ret = kbdev->pm.backend.callback_power_runtime_off(kbdev);
+ 		dev_dbg(dev, "runtime suspend\n");
+ 	}
++#endif
+ 	return ret;
+ }
+ #endif /* KBASE_PM_RUNTIME */
+diff --git a/drivers/gpu/arm/bv_r38p1/mmu/mali_kbase_mmu_hw_direct.c b/drivers/gpu/arm/bv_r38p1/mmu/mali_kbase_mmu_hw_direct.c
+index 542493d..4524d46 100644
+--- a/drivers/gpu/arm/bv_r38p1/mmu/mali_kbase_mmu_hw_direct.c
++++ b/drivers/gpu/arm/bv_r38p1/mmu/mali_kbase_mmu_hw_direct.c
+@@ -149,7 +149,7 @@ static int wait_ready(struct kbase_device *kbdev,
+ 		cpu_relax();
+ 	} while (ktime_before(ktime_get(), deadline));
+ 
+-	gpex_clock_note_gpu_timeout();
++	gpex_clock_note_gpu_fault();
+ 	dev_err_ratelimited(kbdev->dev, "AS_ACTIVE timed out for AS %u\n", as_nr);
+ 	return -ETIMEDOUT;
+ #else
+diff --git a/drivers/gpu/arm/bv_r38p1/platform/devicetree/mali_kbase_runtime_pm.c b/drivers/gpu/arm/bv_r38p1/platform/devicetree/mali_kbase_runtime_pm.c
+index 43b2f82..db08027 100644
+--- a/drivers/gpu/arm/bv_r38p1/platform/devicetree/mali_kbase_runtime_pm.c
++++ b/drivers/gpu/arm/bv_r38p1/platform/devicetree/mali_kbase_runtime_pm.c
+@@ -251,13 +251,14 @@ static int pm_callback_runtime_on(struct kbase_device *kbdev)
+ 	return 0;
+ }
+ 
+-static void pm_callback_runtime_off(struct kbase_device *kbdev)
++static int pm_callback_runtime_off(struct kbase_device *kbdev)
+ {
+ 	dev_dbg(kbdev->dev, "%s\n", __func__);
+ 
+ #if !MALI_USE_CSF
+ 	disable_gpu_power_control(kbdev);
+ #endif
++	return 0;
+ }
+ 
+ static void pm_callback_resume(struct kbase_device *kbdev)
+diff --git a/drivers/gpu/arm/bv_r38p1/platform/meson/mali_kbase_runtime_pm.c b/drivers/gpu/arm/bv_r38p1/platform/meson/mali_kbase_runtime_pm.c
+index c00cbcb..9dabc65 100644
+--- a/drivers/gpu/arm/bv_r38p1/platform/meson/mali_kbase_runtime_pm.c
++++ b/drivers/gpu/arm/bv_r38p1/platform/meson/mali_kbase_runtime_pm.c
+@@ -226,11 +226,12 @@ static int pm_callback_runtime_on(struct kbase_device *kbdev)
+ 	return 0;
+ }
+ 
+-static void pm_callback_runtime_off(struct kbase_device *kbdev)
++static int pm_callback_runtime_off(struct kbase_device *kbdev)
+ {
+ 	dev_dbg(kbdev->dev, "%s\n", __func__);
+ 
+ 	disable_gpu_power_control(kbdev);
++	return 0;
+ }
+ 
+ static void pm_callback_resume(struct kbase_device *kbdev)
+diff --git a/drivers/gpu/arm/exynos/frontend/dummy/gpex_pm_dummy.c b/drivers/gpu/arm/exynos/frontend/dummy/gpex_pm_dummy.c
+index 69a2f4f..f928ae5 100644
+--- a/drivers/gpu/arm/exynos/frontend/dummy/gpex_pm_dummy.c
++++ b/drivers/gpu/arm/exynos/frontend/dummy/gpex_pm_dummy.c
+@@ -91,11 +91,11 @@ void gpex_pm_runtime_term(struct device *dev)
+ 	return;
+ }
+ 
+-void gpex_pm_runtime_off_prepare(struct device *dev)
++int gpex_pm_runtime_off_prepare(struct device *dev)
+ {
+ 	gpex_dvfs_stop();
+ 
+-	return;
++	return 0;
+ }
+ 
+ int gpex_pm_runtime_on_prepare(struct device *dev)
+diff --git a/drivers/gpu/arm/exynos/frontend/gpex_clock.c b/drivers/gpu/arm/exynos/frontend/gpex_clock.c
+index a0f3915..9d1cf6d 100644
+--- a/drivers/gpu/arm/exynos/frontend/gpex_clock.c
++++ b/drivers/gpu/arm/exynos/frontend/gpex_clock.c
+@@ -38,7 +38,8 @@
+ #define CPU_MAX INT_MAX
+ 
+ static struct _clock_info clk_info;
+-static bool sweep_gpu_timeout;
++static bool sweep_gpu_fault;
++static bool runtime_suspending;
+ 
+ int gpex_clock_get_boot_clock(void)
+ {
+@@ -64,7 +65,7 @@ int gpex_clock_get_max_lock(void)
+ {
+ 	int max_lock = READ_ONCE(clk_info.max_lock);
+ 
+-	if (IS_ENABLED(CONFIG_MODEL_R8S) && READ_ONCE(sweep_gpu_timeout)) {
++	if (IS_ENABLED(CONFIG_MODEL_R8S) && READ_ONCE(sweep_gpu_fault)) {
+ 		if (max_lock <= 0 || max_lock > R8S_SWEEP_G3D_RECOVERY_KHZ)
+ 			return R8S_SWEEP_G3D_RECOVERY_KHZ;
+ 	}
+@@ -140,6 +141,7 @@ static int gpex_clock_update_config_data_from_dt(void)
+ static int set_clock_using_calapi(int clk)
+ {
+ 	int ret = 0;
++	bool same_clock;
+ 
+ 	gpex_pm_lock();
+ 
+@@ -153,7 +155,14 @@ static int set_clock_using_calapi(int clk)
+ 	if (IS_ENABLED(CONFIG_MODEL_R8S))
+ 		clk_info.cur_clock = gpexbe_clock_get_rate();
+ 
+-	if (clk == clk_info.cur_clock) {
++	same_clock = clk == clk_info.cur_clock;
++#ifdef CONFIG_MODEL_R8S
++	if (clk != R8S_SWEEP_G3D_KHZ && cal_r8s_sweep_g3d_active())
++		same_clock = false;
++	if (same_clock && runtime_suspending)
++		same_clock = cal_r8s_g3d_rate_khz() == clk;
++#endif
++	if (same_clock) {
+ 		ret = 0;
+ 		GPU_LOG(MALI_EXYNOS_DEBUG, "%s: skipped to set clock for %dMhz!\n", __func__,
+ 			clk_info.cur_clock);
+@@ -421,6 +430,11 @@ int gpex_clock_set(int clk)
+ 
+ 	mutex_lock(&clk_info.clock_lock);
+ 
++	if (IS_ENABLED(CONFIG_MODEL_R8S) && runtime_suspending) {
++		mutex_unlock(&clk_info.clock_lock);
++		return -EBUSY;
++	}
++
+ 	if (!gpex_pm_get_power_status()) {
+ 		mutex_unlock(&clk_info.clock_lock);
+ 		GPU_LOG(MALI_EXYNOS_INFO, "%s: can't control clock and voltage in power off %d\n",
+@@ -456,27 +470,69 @@ int gpex_clock_set(int clk)
+ }
+ 
+ #ifdef CONFIG_MODEL_R8S
+-void gpex_clock_note_gpu_timeout(void)
++bool gpex_clock_note_gpu_fault(void)
+ {
+-	if (READ_ONCE(clk_info.cur_clock) == R8S_SWEEP_G3D_KHZ)
+-		WRITE_ONCE(sweep_gpu_timeout, true);
++	if (!cal_r8s_sweep_g3d_active() &&
++	    READ_ONCE(clk_info.cur_clock) != R8S_SWEEP_G3D_KHZ)
++		return false;
++
++	WRITE_ONCE(sweep_gpu_fault, true);
++	return true;
+ }
+ 
+ void gpex_clock_restore_safe_rate(void)
+ {
+ 	int ret;
+ 
+-	if (!READ_ONCE(sweep_gpu_timeout) ||
+-	    READ_ONCE(clk_info.cur_clock) <= R8S_SWEEP_G3D_RECOVERY_KHZ)
++	if (!READ_ONCE(sweep_gpu_fault) ||
++	    (!cal_r8s_sweep_g3d_active() &&
++	     READ_ONCE(clk_info.cur_clock) <= R8S_SWEEP_G3D_RECOVERY_KHZ))
+ 		return;
+ 
+ 	ret = gpex_clock_set(R8S_SWEEP_G3D_RECOVERY_KHZ);
+-	if (!ret && READ_ONCE(clk_info.cur_clock) > R8S_SWEEP_G3D_RECOVERY_KHZ)
++	if (!ret && (cal_r8s_sweep_g3d_active() ||
++	     READ_ONCE(clk_info.cur_clock) > R8S_SWEEP_G3D_RECOVERY_KHZ))
+ 		ret = -EAGAIN;
+ 	if (ret)
+ 		pr_warn_ratelimited("r8s Sweep: GPU clock recovery failed (%d)\n", ret);
+ 	else
+-		pr_warn_once("r8s Sweep: GPU timed out; using native clocks until reboot\n");
++		pr_warn_once("r8s Sweep: GPU fault; using native clocks until reboot\n");
++}
++
++int gpex_clock_set_suspend_rate(int clock)
++{
++	int max_lock, ret;
++
++	mutex_lock(&clk_info.clock_lock);
++	max_lock = gpex_clock_get_max_lock();
++	if (max_lock > 0)
++		clock = min(clock, max_lock);
++	runtime_suspending = true;
++	gpex_clock_update_time_in_state(clk_info.cur_clock);
++	ret = set_clock_using_calapi(clock);
++	if (!ret) {
++		gpex_pm_lock();
++		if (!gpex_pm_get_status(false) || cal_r8s_sweep_g3d_active() ||
++		    cal_r8s_g3d_rate_khz() != clock)
++			ret = -EIO;
++		gpex_pm_unlock();
++	}
++	if (!ret)
++		ret = gpex_dvfs_set_clock_callback();
++	if (ret) {
++		gpex_clock_note_gpu_fault();
++		runtime_suspending = false;
++	}
++	mutex_unlock(&clk_info.clock_lock);
++
++	return ret;
++}
++
++void gpex_clock_runtime_resume(void)
++{
++	mutex_lock(&clk_info.clock_lock);
++	runtime_suspending = false;
++	mutex_unlock(&clk_info.clock_lock);
+ }
+ 
+ int gpex_clock_prepare_ifpo_off(void)
+diff --git a/drivers/gpu/arm/exynos/frontend/gpex_dvfs.c b/drivers/gpu/arm/exynos/frontend/gpex_dvfs.c
+index 8523dab..7ed4e5f 100644
+--- a/drivers/gpu/arm/exynos/frontend/gpex_dvfs.c
++++ b/drivers/gpu/arm/exynos/frontend/gpex_dvfs.c
+@@ -147,29 +147,34 @@ static void dvfs_callback(struct work_struct *data)
+ 
+ static void gpu_dvfs_timer_control(bool timer_state)
+ {
++	static DEFINE_MUTEX(timer_lock);
+ 	unsigned long flags;
++	bool was_active;
+ 
+-	if (!dvfs.status) {
++	mutex_lock(&timer_lock);
++	if (!dvfs.dvfs_wq || (timer_state && !READ_ONCE(dvfs.status))) {
+ 		GPU_LOG(MALI_EXYNOS_ERROR, "%s: DVFS is disabled\n", __func__);
+-		return;
++		goto out;
+ 	}
+-	if (dvfs.timer_active && !timer_state) {
+-		cancel_delayed_work(&dvfs.dvfs_work);
+-		flush_workqueue(dvfs.dvfs_wq);
+-	} else if (!dvfs.timer_active && timer_state) {
+-		gpex_qos_set_from_clock(gpex_clock_get_cur_clock());
+-
+-		queue_delayed_work_on(0, dvfs.dvfs_wq, &dvfs.dvfs_work,
+-				      msecs_to_jiffies(dvfs.polling_speed));
+-		spin_lock_irqsave(&dvfs.spinlock, flags);
++	spin_lock_irqsave(&dvfs.spinlock, flags);
++	was_active = dvfs.timer_active;
++	dvfs.timer_active = timer_state;
++	if (!was_active && timer_state) {
+ 		dvfs.down_requirement = dvfs.table[dvfs.step].down_staycount;
+ 		dvfs.interactive.delay_count = 0;
+-		spin_unlock_irqrestore(&dvfs.spinlock, flags);
+ 	}
+-
+-	spin_lock_irqsave(&dvfs.spinlock, flags);
+-	dvfs.timer_active = timer_state;
+ 	spin_unlock_irqrestore(&dvfs.spinlock, flags);
++
++	if (was_active && !timer_state) {
++		/* Publish the stop before waiting for the callback to finish. */
++		cancel_delayed_work_sync(&dvfs.dvfs_work);
++	} else if (!was_active && timer_state) {
++		gpex_qos_set_from_clock(gpex_clock_get_cur_clock());
++		queue_delayed_work_on(0, dvfs.dvfs_wq, &dvfs.dvfs_work,
++				      msecs_to_jiffies(dvfs.polling_speed));
++	}
++out:
++	mutex_unlock(&timer_lock);
+ }
+ 
+ void gpex_dvfs_start(void)
+@@ -237,8 +242,6 @@ static int gpu_dvfs_handler_init(void)
+ 
+ 	gpex_clock_set(dvfs.table[dvfs.step].clock);
+ 
+-	dvfs.timer_active = true;
+-
+ 	GPU_LOG(MALI_EXYNOS_INFO, "dvfs handler initialized\n");
+ 	return 0;
+ }
+@@ -248,8 +251,6 @@ static int gpu_dvfs_handler_deinit(void)
+ 	if (dvfs.status)
+ 		dvfs.status = false;
+ 
+-	dvfs.timer_active = false;
+-
+ 	GPU_LOG(MALI_EXYNOS_INFO, "dvfs handler de-initialized\n");
+ 	return 0;
+ }
+@@ -258,7 +259,10 @@ static int gpu_pm_metrics_init(void)
+ {
+ 	INIT_DELAYED_WORK(&dvfs.dvfs_work, dvfs_callback);
+ 	dvfs.dvfs_wq = create_workqueue("g3d_dvfs");
++	if (!dvfs.dvfs_wq)
++		return -ENOMEM;
+ 
++	dvfs.timer_active = true;
+ 	queue_delayed_work_on(0, dvfs.dvfs_wq, &dvfs.dvfs_work,
+ 			      msecs_to_jiffies(dvfs.polling_speed));
+ 
+@@ -267,13 +271,15 @@ static int gpu_pm_metrics_init(void)
+ 
+ static void gpu_pm_metrics_term(void)
+ {
+-	cancel_delayed_work(&dvfs.dvfs_work);
+-	flush_workqueue(dvfs.dvfs_wq);
++	gpex_dvfs_stop();
+ 	destroy_workqueue(dvfs.dvfs_wq);
++	dvfs.dvfs_wq = NULL;
+ }
+ 
+ int gpex_dvfs_init(struct device **dev)
+ {
++	int ret;
++
+ 	spin_lock_init(&dvfs.spinlock);
+ 	mutex_init(&dvfs.handler_lock);
+ 
+@@ -284,7 +290,11 @@ int gpex_dvfs_init(struct device **dev)
+ 	gpu_dvfs_handler_init();
+ 
+ 	/* dvfs wq start */
+-	gpu_pm_metrics_init();
++	ret = gpu_pm_metrics_init();
++	if (ret) {
++		gpu_dvfs_handler_deinit();
++		return ret;
++	}
+ 
+ 	gpex_dvfs_sysfs_init(&dvfs);
+ 
+diff --git a/drivers/gpu/arm/exynos/frontend/gpex_pm.c b/drivers/gpu/arm/exynos/frontend/gpex_pm.c
+index 335bc14..bf915d4 100644
+--- a/drivers/gpu/arm/exynos/frontend/gpex_pm.c
++++ b/drivers/gpu/arm/exynos/frontend/gpex_pm.c
+@@ -20,6 +20,7 @@
+ 
+ #include <linux/suspend.h>
+ #include <linux/pm_runtime.h>
++#include <soc/samsung/exynos9830-r8s-sweep.h>
+ 
+ #if IS_ENABLED(CONFIG_EXYNOS_PMU)
+ #include <soc/samsung/exynos-pmu.h>
+@@ -321,6 +322,7 @@ int gpex_pm_runtime_on_prepare(struct device *dev)
+ 	GPU_LOG_DETAILED(MALI_EXYNOS_DEBUG, LSI_GPU_ON, 0u, 0u, "runtime on callback\n");
+ 
+ 	pm.power_status = true;
++	gpex_clock_runtime_resume();
+ 
+ 	gpexbe_smc_notify_power_on();
+ 
+@@ -353,23 +355,35 @@ int pm_callback_runtime_on(struct kbase_device *kbdev)
+ }
+ #endif
+ 
+-void gpex_pm_runtime_off_prepare(struct device *dev)
++int gpex_pm_runtime_off_prepare(struct device *dev)
+ {
+-	CSTD_UNUSED(dev);
+ 	GPU_LOG_DETAILED(MALI_EXYNOS_DEBUG, LSI_GPU_OFF, 0u, 0u, "runtime off callback\n");
+ 
+-	gpexbe_smc_notify_power_off();
++	if (!IS_ENABLED(CONFIG_MODEL_R8S))
++		gpexbe_smc_notify_power_off();
+ 
+ 	/* power up from ifpo down state before going to full rtpm power off */
+ 	gpex_ifpo_power_up();
+ 	gpex_tsg_reset_count(0);
+ 	gpex_dvfs_stop();
+ 
++#if defined(CONFIG_MODEL_R8S) && defined(CONFIG_MALI_EXYNOS_CLOCK)
++	/* The domain must stay active if the native clock could not be restored. */
++	if (gpex_clock_set_suspend_rate(R8S_SWEEP_G3D_SUSPEND_KHZ)) {
++		dev_warn_ratelimited(dev, "G3D runtime suspend deferred: native clock unavailable\n");
++		gpex_dvfs_start();
++		return -EBUSY;
++	}
++#else
+ 	gpex_clock_prepare_runtime_off();
+ 	gpexwa_wakeup_clock_set();
++#endif
++	if (IS_ENABLED(CONFIG_MODEL_R8S))
++		gpexbe_smc_notify_power_off();
+ 	gpex_qos_set_from_clock(0);
+ 
+ 	pm.power_status = false;
++	return 0;
+ }
+ 
+ int gpex_pm_init(void)
+diff --git a/drivers/gpu/arm/exynos/include/gpex_clock.h b/drivers/gpu/arm/exynos/include/gpex_clock.h
+index 18826fa..833348d 100644
+--- a/drivers/gpu/arm/exynos/include/gpex_clock.h
++++ b/drivers/gpu/arm/exynos/include/gpex_clock.h
+@@ -74,14 +74,17 @@ int gpex_clock_prepare_runtime_off(void);
+ #if defined(CONFIG_MODEL_R8S) && defined(CONFIG_MALI_EXYNOS_CLOCK)
+ /* Called with the GPU clock mutex held. */
+ int gpex_clock_prepare_ifpo_off(void);
+-/* The timeout can be reported with GPU interrupts disabled. */
+-void gpex_clock_note_gpu_timeout(void);
++/* May run in the GPU IRQ handler. Returns true if the Sweep PLL was active. */
++bool gpex_clock_note_gpu_fault(void);
+ /* Called from the reset worker with the GPU powered and no GPU locks held. */
+ void gpex_clock_restore_safe_rate(void);
++int gpex_clock_set_suspend_rate(int clock);
++void gpex_clock_runtime_resume(void);
+ #else
+ static inline int gpex_clock_prepare_ifpo_off(void) { return 0; }
+-static inline void gpex_clock_note_gpu_timeout(void) { }
++static inline bool gpex_clock_note_gpu_fault(void) { return false; }
+ static inline void gpex_clock_restore_safe_rate(void) { }
++static inline void gpex_clock_runtime_resume(void) { }
+ #endif
+ 
+ /*************************************
+diff --git a/drivers/gpu/arm/exynos/include/gpex_pm.h b/drivers/gpu/arm/exynos/include/gpex_pm.h
+index d2fa42a..60efa79 100644
+--- a/drivers/gpu/arm/exynos/include/gpex_pm.h
++++ b/drivers/gpu/arm/exynos/include/gpex_pm.h
+@@ -141,7 +141,7 @@ void gpex_pm_runtime_term(struct device *dev);
+  * stops mali dvfs and resets QOS requests to prepare for Mali runtime power off
+  * called by mali_kbase through power_runtime_off_callback
+  */
+-void gpex_pm_runtime_off_prepare(struct device *dev);
++int gpex_pm_runtime_off_prepare(struct device *dev);
+ 
+ /**
+  * gpex_pm_runtime_on_prepare() - prepare for Mali runtime pm power on
+diff --git a/drivers/gpu/arm/exynos/mali_exynos_kbase_entrypoint.c b/drivers/gpu/arm/exynos/mali_exynos_kbase_entrypoint.c
+index b2d909d..91f9281 100644
+--- a/drivers/gpu/arm/exynos/mali_exynos_kbase_entrypoint.c
++++ b/drivers/gpu/arm/exynos/mali_exynos_kbase_entrypoint.c
+@@ -363,10 +363,17 @@ static void gpu_device_runtime_disable(struct kbase_device *kbdev)
+ 	gpex_pm_runtime_term(kbdev->dev);
+ }
+ 
++#if defined(CONFIG_MALI_DDK_VALHALL_R38P1)
++static int pm_callback_runtime_off(struct kbase_device *kbdev)
++{
++	return gpex_pm_runtime_off_prepare(kbdev->dev);
++}
++#else
+ static void pm_callback_runtime_off(struct kbase_device *kbdev)
+ {
+ 	gpex_pm_runtime_off_prepare(kbdev->dev);
+ }
++#endif
+ 
+ static int pm_callback_runtime_on(struct kbase_device *kbdev)
+ {
+diff --git a/drivers/soc/samsung/cal-if/cal-if.c b/drivers/soc/samsung/cal-if/cal-if.c
+index 600531c..a42e37c 100644
+--- a/drivers/soc/samsung/cal-if/cal-if.c
++++ b/drivers/soc/samsung/cal-if/cal-if.c
+@@ -37,6 +37,16 @@ static struct cmucal_pll_table r8s_g3d_sweep_pll =
+ 	PLL_RATE_MPS(1196000000, 184, 4, 0);
+ static bool r8s_g3d_override_active;
+ 
++bool cal_r8s_sweep_g3d_active(void)
++{
++	return READ_ONCE(r8s_g3d_override_active);
++}
++
++int cal_r8s_g3d_rate_khz(void)
++{
++	return ra_recalc_rate(CLK_BLK_G3D_UID_GPU_IPCLKPORT_CLK) / 1000UL;
++}
++
+ static int r8s_sweep_g3d_write_pll(struct cmucal_pll_table *pll)
+ {
+ 	int ret;
+diff --git a/include/soc/samsung/exynos9830-r8s-sweep.h b/include/soc/samsung/exynos9830-r8s-sweep.h
+index abbb72d..9a05592 100644
+--- a/include/soc/samsung/exynos9830-r8s-sweep.h
++++ b/include/soc/samsung/exynos9830-r8s-sweep.h
+@@ -7,5 +7,13 @@
+ #define R8S_SWEEP_G3D_KHZ	1196000U
+ #define R8S_SWEEP_G3D_BASE_KHZ	897000U
+ #define R8S_SWEEP_G3D_RECOVERY_KHZ	800000
++#define R8S_SWEEP_G3D_SUSPEND_KHZ	377000
++
++#ifdef CONFIG_MODEL_R8S
++#include <linux/types.h>
++
++bool cal_r8s_sweep_g3d_active(void);
++int cal_r8s_g3d_rate_khz(void);
++#endif
+ 
+ #endif

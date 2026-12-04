@@ -123,7 +123,7 @@ hyos_module_dir() {
 hyos_catalog() {
     local key=$1 var
     case $key in
-        KERNEL_*) var="${HYOS_PLAT_KERNEL_CATALOG}_${key#KERNEL_}" ;;
+        KERNEL_*) var="${HYOS_DEV_KERNEL_CATALOG:-$HYOS_PLAT_KERNEL_CATALOG}_${key#KERNEL_}" ;;
         VENDOR_*) var="${HYOS_DEV_VENDOR_CATALOG}_${key#VENDOR_}" ;;
         *) echo "Error: hyos_catalog: unknown key $key." >&2; return 1 ;;
     esac

@@ -1,0 +1,89 @@
+name: r8s kernel
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r8s-kernel-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  source:
+    if: github.repository == 'edugrepo1-jpg/HyOS990' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Publish the complete r8s kernel source branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          source scripts/dependencies.sh
+          source scripts/device.sh
+          hyos_load_device r8s
+          source_dir="$RUNNER_TEMP/r8s-kernel-source"
+          branch=refs/heads/kernel/r8s-gm-v5
+          git init -q "$source_dir"
+          git -C "$source_dir" fetch -q --depth=1 "$(hyos_catalog KERNEL_URL)" "$(hyos_catalog KERNEL_COMMIT)"
+          git -C "$source_dir" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$source_dir" rev-parse HEAD)" = "$(hyos_catalog KERNEL_COMMIT)"
+          git -C "$source_dir" config user.name 'github-actions[bot]'
+          git -C "$source_dir" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # Seed an independent branch with the pinned tree. Pushing the
+          # shallow upstream commit itself would require its missing parents.
+          base_tree=$(git -C "$source_dir" rev-parse 'HEAD^{tree}')
+          base_commit=$(git -C "$source_dir" commit-tree "$base_tree" \
+            -m "LineageOS universal9830 source at $(hyos_catalog KERNEL_COMMIT)" \
+            -m "$(hyos_catalog KERNEL_URL)")
+          git -C "$source_dir" checkout -q --detach "$base_commit"
+          git -C "$source_dir" am --keep-cr --committer-date-is-author-date \
+            "$GITHUB_WORKSPACE/$HYOS_DEV_KERNEL_PATCHES/"*.patch \
+            "$GITHUB_WORKSPACE/$HYOS_DEV_KERNEL_DEVICE_PATCHES/"*.patch
+          git -C "$source_dir" remote add fork "https://github.com/$GITHUB_REPOSITORY.git"
+          gh auth setup-git --hostname github.com
+          if git -C "$source_dir" ls-remote --exit-code fork "$branch"; then
+            git -C "$source_dir" fetch -q --depth=1 fork "$branch"
+            git -C "$source_dir" diff --exit-code FETCH_HEAD HEAD
+          else
+            status=$?
+            test "$status" = 2
+            git -C "$source_dir" push fork "HEAD:$branch"
+          fi
+          printf 'Kernel source tree: `%s`\n\n' "$(git -C "$source_dir" rev-parse 'HEAD^{tree}')" >> "$GITHUB_STEP_SUMMARY"
+          printf '[Browse the complete kernel source](%s/%s/tree/kernel/r8s-gm-v5)\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install the pinned kernel toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libelf-dev libssl-dev binutils-aarch64-linux-gnu
+          bash scripts/dependencies.sh install kernel
+      - name: Build only the r8s kernel
+        run: |
+          bash scripts/lineage_kernel.sh r8s
+          config=out/kernel/build-lineage/r8s/.config
+          grep -Fx 'CONFIG_MODEL_R8S=y' "$config"
+          grep -Fx 'CONFIG_KSU=y' "$config"
+          grep -Fx 'CONFIG_KSU_SUSFS=y' "$config"
+          (cd out/kernel/out-lineage/r8s && sha256sum --check SHA256SUMS)
+          install -m 0644 "$config" out/kernel/out-lineage/r8s/build.config
+      - name: Upload r8s kernel and provenance
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: r8s-gm-v5-kernel
+          path: out/kernel/out-lineage/r8s/
+          if-no-files-found: error
+          retention-days: 14

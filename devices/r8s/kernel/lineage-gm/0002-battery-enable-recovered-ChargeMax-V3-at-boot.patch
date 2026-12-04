@@ -1,0 +1,22 @@
+From b36eb85b569999195ccee60343c7422e32601025 Mon Sep 17 00:00:00 2001
+From: GMNevz <edugrepo1@gmail.com>
+Date: Sat, 31 Oct 2026 04:06:18 -0300
+Subject: [PATCH 02/22] battery: enable recovered ChargeMax V3 at boot
+
+---
+ drivers/battery_v2/sec_battery.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/battery_v2/sec_battery.c b/drivers/battery_v2/sec_battery.c
+index f16ad26..c5c568b 100644
+--- a/drivers/battery_v2/sec_battery.c
++++ b/drivers/battery_v2/sec_battery.c
+@@ -8974,7 +8974,7 @@ static int sec_battery_probe(struct platform_device *pdev)
+ 	battery->charging_next_time = 0;
+ 	battery->charging_fullcharged_time = 0;
+ 	battery->siop_level = 100;
+-	battery->charge_max_mode = false;
++	battery->charge_max_mode = true;
+ 	battery->wc_enable = 1;
+ 	battery->wc_enable_cnt = 0;
+ 	battery->wc_enable_cnt_value = 3;

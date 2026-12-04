@@ -59,7 +59,23 @@ and r8s does not inherit it.
   table size of 442. The two local kernel branches end at `309f285`
   (Lineage plus GM) and `1bb5e56` (SuSFS evaluation).
 
-The shared builder still selects a platform-wide kernel. The staged profile
-stays outside the build list until the owner wires the r8s vendor catalog and
-allows a per-device kernel pin. Supply verified r8s AVB inputs and qualify the
-r8s OrangeFox handoff before making a flashable package.
+- 2026-12-03 — Enabled the device in the edugrepo1-jpg fork with a dedicated
+  LineageOS vendor catalog, a per-device kernel checkout and the r8s DTBO
+  table. The default profile uses the GM series with SuSFS. The GM-only
+  control series is stored separately. Both series were applied from the
+  pinned source and matched their candidate Git trees.
+- 2026-12-03 — Extracted r8s AVB references from Samsung firmware
+  G780FXXSOFYJ2. The AP and BL archives carry identical original vbmeta
+  images (SHA-256 `f45a60b99cabef0a81ee5ee56bc624362542feeec6e88c630227071a14c530af`).
+  Boot, DTBO and ODM AVB descriptors were checked locally. Samsung and
+  Lineage DTBOs agree on revision intervals. The Lineage v2 boot image
+  round-tripped through bootimg.sh with the same components. The Lineage
+  ramdisk contains `system/etc/fstab.exynos990`. The OTA ZIP directory was
+  inspected using a range request. Full vendor extraction is pending.
+- 2026-12-03 — Added the GitHub Actions workflow to compile only the r8s
+  kernel and publish the complete patched kernel tree on
+  `kernel/r8s-gm-v5`. The build artifact includes Image, DTB, DTBO,
+  build config, checksums and provenance. The device plan omits the
+  resolution switch and eSIM-specific modules. The optical fingerprint
+  integration, radio calls, boot, OrangeFox handoff and Virtual A/B
+  install and rollback need separate validation before packaging a ROM.

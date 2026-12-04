@@ -42,7 +42,7 @@ flock 9
 # an extracted odm: fs/odm, config/{fs_config,file_context}-odm; AVB template configs/avb/odm.toml (LineageOS has no odm.img;
 # taken from the factory SM-G986B odm on 29/11/2026, since the Samsung firmware is no longer used).
 lineage_odm() { # lineage_odm DIRECTORY
-    local d=$1 model="$root/configs/avb/odm.toml"
+    local d=$1 model="$root/$HYOS_DEV_AVB_DIR/odm.toml"
     [[ ! -f $d/.stamps/odm.done ]] || return 0
     [[ -f $d/fs/vendor/odm/etc/build.prop ]] || fail 'vendor/odm/etc/build.prop missing in the LineageOS vendor.'
     [[ -f $model ]] || fail "odm AVB template missing: $model"

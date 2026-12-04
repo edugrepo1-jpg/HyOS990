@@ -250,6 +250,12 @@ declare -A HYOS_SOURCE=([lpunpack]=android-tools [lpmake]=android-tools [mkfs.er
 HYOS_LINEAGE_VENDOR_VERSION=lineage-24.0-20261121-nightly-y2s-signed
 HYOS_LINEAGE_VENDOR_URL=https://mirrorbits.lineageos.org/full/y2s/20261121/lineage-24.0-20261121-nightly-y2s-signed.zip
 HYOS_LINEAGE_VENDOR_SHA256=78ec9eb7066612d0933ab8fa9d2cb5524b7214e5921c25203588c64db22365d8
+
+HYOS_LINEAGE_R8S_VENDOR_VERSION=lineage-24.0-20261130-nightly-r8s-signed
+HYOS_LINEAGE_R8S_VENDOR_URL=https://mirrorbits.lineageos.org/full/r8s/20261130/lineage-24.0-20261130-nightly-r8s-signed.zip
+HYOS_LINEAGE_R8S_VENDOR_SHA256=b27e12466cc1e57e59cde99208847ecaa827b80794666fdcc0ac94e233fe5cd9
+HYOS_LINEAGE_R8S_KERNEL_URL=https://github.com/LineageOS/android_kernel_samsung_universal9830.git
+HYOS_LINEAGE_R8S_KERNEL_COMMIT=1a781d0331ae4bf4dea6d99be05af1df8c333310
 HYOS_LINEAGE_KERNEL_URL=https://github.com/LineageOS/android_kernel_samsung_universal9830.git
 HYOS_LINEAGE_KERNEL_COMMIT=97369af7bbd66581d3e993fea083f3eed02d3c20
 HYOS_EXTREMEKRNL_URL=https://github.com/At30c/SSM_990v2BYEXTREME.git
