@@ -271,6 +271,7 @@ HYOS_EXTREME_MKDTIMG_SHA256=fa6cdaa4eb6a6d99baabcac37799e4bc4f4a3ea7f2cb6acbabc3
 HYOS_ANDROID_CLANG_VERSION=r450784d
 HYOS_ANDROID_CLANG_URL=https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-13.0.0_r13/clang-r450784d.tar.gz
 HYOS_ANDROID_CLANG_SHA256=1700055d4bc494382326774dbd5f5ecfaa2893002c85c7f5da0ede635f5e4d58
+HYOS_ANDROID_CLANG_TREE=12362e20aad2323231ad6031de145fbbcc533df5
 HYOS_JQ_VERSION=1.8.1
 HYOS_YQ_VERSION=4.54.3
 # AOSP updater (lineage-23.2) prebuilt by UN1CA: salvogiangri/UN1CA, commit
@@ -551,6 +552,20 @@ hyos_clang_digest() {
     }) | sha256sum | cut -c1-64
 }
 
+hyos_verify_clang_tree() (
+    # Gitiles can regenerate the tar.gz with different bytes. Verify that the
+    # extracted content, executable bits and symlinks match the pinned tree.
+    local toolchain=$1 scratch actual
+    scratch=$(mktemp -d "$HYOS_TOOLS_DIR/.clang-verify.XXXXXX") || return 1
+    trap 'rm -rf -- "$scratch"' EXIT
+    git init --quiet --object-format=sha1 "$scratch" || return 1
+    local -a tree_git=(git --git-dir="$scratch/.git" --work-tree="$toolchain" -c core.autocrlf=false)
+    "${tree_git[@]}" add --all --force -- "$toolchain" || return 1
+    actual=$("${tree_git[@]}" write-tree) || return 1
+    [[ $actual == "$HYOS_ANDROID_CLANG_TREE" ]] ||
+        { hyos_fail "Android Clang tree mismatch: expected $HYOS_ANDROID_CLANG_TREE, got $actual."; return 1; }
+)
+
 hyos_clang_ok() {
     local receipt="$HYOS_TOOLS_DIR/kernel/bin/android-clang.receipt" asset digest tool
     [[ -f $receipt && -d $HYOS_CLANG_DIR ]] || return 1
@@ -564,22 +579,27 @@ hyos_clang_ok() {
 }
 
 hyos_install_android_clang() {
-    local arch=$1 cached checksum staging digest
+    local arch=$1 cached archive checksum staging digest
     hyos_dependency_asset android-clang "$arch" || return 1
     if hyos_clang_ok; then printf '[OK] Android Clang %s intact at %s\n' "$HYOS_ANDROID_CLANG_VERSION" "$HYOS_CLANG_DIR"; return 0; fi
     cached="$HYOS_TOOLS_DIR/downloads/android-clang/${HYOS_ASSET_URL##*/}"
     mkdir -p -- "${cached%/*}"
+    archive=$cached
     checksum=$( [[ -f $cached ]] && sha256sum < "$cached" || true)
-    if [[ ${checksum%% *} != "$HYOS_ASSET_HASH" ]]; then
+    if [[ ! -f $cached ]]; then
+        archive="$cached.part"
         curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 \
-            --connect-timeout 30 --output "$cached.part" "$HYOS_ASSET_URL" || return 1
-        checksum=$(sha256sum < "$cached.part")
-        [[ ${checksum%% *} == "$HYOS_ASSET_HASH" ]] || { hyos_fail 'Wrong SHA-256 for android-clang.'; return 1; }
-        mv -- "$cached.part" "$cached"
+            --connect-timeout 30 --output "$archive" "$HYOS_ASSET_URL" || return 1
+        checksum=$(sha256sum < "$archive") || return 1
     fi
     staging=$(mktemp -d "$HYOS_TOOLS_DIR/.install.XXXXXX")
     HYOS_STAGING=$staging
-    tar -xzf "$cached" -C "$staging" || return 1
+    tar -xzf "$archive" -C "$staging" || return 1
+    if [[ ${checksum%% *} != "$HYOS_ASSET_HASH" ]]; then
+        hyos_verify_clang_tree "$staging" || return 1
+        printf '[OK] Android Clang tree matches %s\n' "$HYOS_ANDROID_CLANG_TREE"
+    fi
+    [[ $archive == "$cached" ]] || mv -- "$archive" "$cached"
     [[ -f $staging/lib64/libc++.so.1 ]] || { hyos_fail 'libc++ runtime missing from the Clang package.'; return 1; }
     "$staging/bin/clang" --version || return 1
     digest=$(hyos_clang_digest "$staging")
