@@ -1,12 +1,17 @@
 name: r8s kernel
 on:
   workflow_dispatch:
+    inputs:
+      publish_only:
+        description: Publish the kernel source without compiling
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: r8s-kernel-${{ github.ref }}
+  group: r8s-kernel-${{ github.ref }}-${{ inputs.publish_only }}
   cancel-in-progress: false
 
 jobs:
@@ -43,8 +48,14 @@ jobs:
             -m "LineageOS universal9830 source at $(hyos_catalog KERNEL_COMMIT)" \
             -m "$(hyos_catalog KERNEL_URL)")
           git -C "$source_dir" checkout -q --detach "$base_commit"
-          git -C "$source_dir" am --keep-cr --committer-date-is-author-date \
-            "$GITHUB_WORKSPACE/$HYOS_DEV_KERNEL_PATCHES/"*.patch \
+          # Some HyOS patches carry an empty author. Apply that series just as
+          # the builder does while preserving the original files on main.
+          platform_patches=("$GITHUB_WORKSPACE/$HYOS_DEV_KERNEL_PATCHES/"*.patch)
+          for patch in "${platform_patches[@]}"; do
+            git -C "$source_dir" apply --index --whitespace=nowarn "$patch"
+          done
+          git -C "$source_dir" commit -qm 'Apply the HyOS990 platform kernel series for r8s'
+          git -C "$source_dir" am --keep-cr --committer-date-is-author-date --whitespace=nowarn \
             "$GITHUB_WORKSPACE/$HYOS_DEV_KERNEL_DEVICE_PATCHES/"*.patch
           git -C "$source_dir" remote add fork "https://github.com/$GITHUB_REPOSITORY.git"
           gh auth setup-git --hostname github.com
@@ -60,6 +71,7 @@ jobs:
           printf '[Browse the complete kernel source](%s/%s/tree/kernel/r8s-gm-v5)\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
 
   build:
+    if: inputs.publish_only != true
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
