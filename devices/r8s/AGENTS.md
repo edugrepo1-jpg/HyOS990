@@ -353,3 +353,11 @@ and r8s does not inherit it.
   preserved the APK byte for byte, generated the file contexts and
   rejected a modified APK. Clean-install preload remains to be
   exercised with a complete ROM.
+- 2026-12-04 — Verified the Artisan One UI 8.5 r8s SamsungCamera APK
+  and identified the exact Samsung firmware used by its successful CI
+  build. The HyperOS staging tree has the Samsung camera provider and
+  the public Mali OpenCL library. The Camera package requires two
+  Samsung Java libraries and six public native libraries missing
+  from HyOS990. The camera preflight checks the declared libraries
+  and resolves Android absolute symlinks inside the staged partitions.
+  See `camera/README.md` for the donor modes and compatibility checks.
