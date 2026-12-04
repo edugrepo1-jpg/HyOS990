@@ -39,6 +39,15 @@ and r8s does not inherit it.
 
 ## Record
 
+- 2026-12-04 — Qualified the Mods Center v1.1 Control Center on r8s and
+  enabled its OS4 APK as a separate default product module. The
+  physical test confirmed the redesigned panel by matching the APK
+  inode mapped by SystemUI after resolving the test mount visibility.
+  The screenshot update took precedence over the supplied older APK,
+  the AOD clock was not visible during the screen-off test, and the
+  launcher test still mapped stock native code. The three candidates
+  remain off. See `hyperos-mods.md` for the device results.
+
 - 2026-12-04 — Enabled the r8s Dynamic Island alignment module. On the
   connected handset the donor overlay resolved the camera center to
   81.023 px; the r8s LineageOS panel reference centers it at 60 px.

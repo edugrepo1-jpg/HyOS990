@@ -10,6 +10,13 @@ import subprocess
 import sys
 from zipfile import ZipFile
 
+CONTROL_CENTER = (
+    "iOS27_plugin_mod_v1.1@kashis_cringey_stuffs.zip",
+    "fea06c0359aff262e92ff363f3340aff3a13f11733ad0de624bf297153c4f5b9",
+    89433471, "iOS-Control-Center-HyperOS/1.1-5",
+    {"files/OS4/MIUISystemUIPlugin.apk": "app/MIUISystemUIPlugin/MIUISystemUIPlugin.apk"},
+)
+
 MODS = (
     (
         "HyperOS4_RustLauncherMod_v1.4.zip",
@@ -30,12 +37,6 @@ MODS = (
             "system/product/etc/permissions/privapp_whitelist_com.miui.aod.xml":
                 "etc/permissions/privapp-permissions-hyos-r8s-kashi-aod.xml",
         },
-    ),
-    (
-        "iOS27_plugin_mod_v1.1@kashis_cringey_stuffs.zip",
-        "fea06c0359aff262e92ff363f3340aff3a13f11733ad0de624bf297153c4f5b9",
-        89433471, "iOS-Control-Center-HyperOS/1.1-5",
-        {"files/OS4/MIUISystemUIPlugin.apk": "app/MIUISystemUIPlugin/MIUISystemUIPlugin.apk"},
     ),
     (
         "HyperOS_ScreenshotV1.1@kashis_cringey_stuffs.zip",
@@ -69,8 +70,8 @@ def obtain_archive(work, name, digest, project, release):
     return archive
 
 
-def stage(product, work, output):
-    for name, digest, project, release, entries in MODS:
+def stage(product, work, output, mods=MODS):
+    for name, digest, project, release, entries in mods:
         for filename in entries.values():
             if filename.endswith(".apk") and not (product / filename).is_file():
                 raise ValueError(f"expected stock HyperOS 4 application at product/{filename}")
@@ -98,5 +99,7 @@ def stage_extension(work, output):
 if __name__ == "__main__":
     if sys.argv[1] == "extension":
         stage_extension(*(Path(arg) for arg in sys.argv[2:]))
+    elif sys.argv[1] == "control":
+        stage(*(Path(arg) for arg in sys.argv[2:]), mods=(CONTROL_CENTER,))
     else:
         stage(*(Path(arg) for arg in sys.argv[1:]))

@@ -28,7 +28,7 @@ overlay and does not use the temporary mount.
 | --- | --- | --- |
 | [Rust Launcher v1.4](https://gitlab.com/mods-center/HyperOS-Rust-Launcher-Mod/-/releases/v1.4) | MiuiHome 8.01.02.9258 ARM64 and its separately signed HyperLauncherExt 3.9 app | Home/Recents gestures, dock, widgets, settings persistence and restart. Verify the stock 7755 runtime against the newer Flutter/Rust launcher. |
 | [AOD v4.0](https://modscenter.org/modules/HyperOS-AOD) | MIUIAod 2458.3 ARM64. The r8s already advertises doze/AOD. | Screen wake, transition, clocks, editor, notification display and low-brightness fingerprint unlock. Keep full-screen AOD off until panel low-power mode is qualified. |
-| [iOS27 control center v1.1](https://modscenter.org/modules/ios-control-center) | The HyperOS 4 plugin matches the donor version 18.3.2.57.0. | Status bar, Control Center, volume, notifications and island behavior before combining with runtime modules. |
+| [iOS27 control center v1.1](https://gitlab.com/mods-center/iOS-Control-Center-HyperOS/-/releases/v1.1) | The HyperOS 4 plugin matches the donor version 18.3.2.57.0. Enabled for the r8s. | The redesigned panel rendered with the exact test APK mapped by SystemUI. |
 | [Screenshot v1.1](https://gitlab.com/mods-center/HyperOS-Screenshot-mod/-/releases/v1.1) | Editor 1.6.3.40, older than the donor 1.6.3.41 and installed update 1.6.3.47. | Test capture, share/edit and save on a clean test build. Check update precedence with the existing user package. |
 
 The candidate r8s modules stage exact APK paths from the four archives
@@ -39,8 +39,40 @@ runtime installer, permission changes to the theme directory and
 full-screen AOD startup scripts are outside this integration.
 `HYOS_R8S_MOD_ARCHIVES` optionally points to a directory containing the
 supplied ZIPs. The pinned author releases are the default input source.
-Both candidate modules are disabled in the normal r8s build pending
-device qualification.
+The r8s build enables the Control Center module separately. The
+remaining candidate apps and the launcher companion are disabled
+pending hardware qualification.
+
+### SM-G780F hardware qualification
+
+- **Rust Launcher:** Android loaded 8.01.02.9258. Home and Recents
+  worked. The companion wrote `kashi_dock_enable=1`, but the dock did
+  not change in the maintainer's test. Package Manager scanned the
+  modified APK, while the launcher mapped the stock APK inode at the
+  native library offsets. This persisted after restarting Home. The
+  temporary bind does not qualify the dock. Retest it with the
+  replacement present in the product image from power-on.
+- **AOD:** Android loaded DEV-2458.3.0.1-10231109. The catalog opened
+  and accepted the vertical digital clock in custom mode. The display
+  entered DOZE and DOZE_SUSPEND, then went OFF. On the panel, the
+  maintainer saw the fingerprint icon only. The AOD clock and optical
+  fingerprint unlock from that state are still unqualified.
+- **Control Center:** The initial bind was visible to Package Manager,
+  but SystemUI still mapped the stock inode and showed the stock
+  panel. A temporary bind in the application launcher namespace gave
+  SystemUI the signed test APK on restart, with a matching SHA-256 and
+  mapped inode. The redesigned panel rendered on the lock screen, with
+  redesigned connectivity controls, tiles and vertical sliders. The
+  media slider changed the volume from 15 to 7 and the test restored it
+  to 15. The island center still resolved to 60 px. The build installs the APK
+  in the product image and discards the donor OAT files. Tile editing,
+  unlocked notification interactions and the result from a complete
+  build still need testing.
+- **Screenshot:** The mounted replacement matched the signed test APK.
+  Package Manager expressly rejected 1.6.3.40 in favor of the existing
+  1.6.3.47 update under `/data/app`. The installed update was preserved.
+  Test the modified editor on a clean product image, with the previous
+  data update absent, before enabling it.
 
 ## Additional modules
 
