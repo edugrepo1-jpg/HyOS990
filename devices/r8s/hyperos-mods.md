@@ -20,7 +20,7 @@ confirmation on a build containing the patch.
 | [Rust Launcher v1.4](https://gitlab.com/mods-center/HyperOS-Rust-Launcher-Mod/-/releases/v1.4) | MiuiHome 8.01.02.9258 ARM64 and its separately signed HyperLauncherExt 3.9 app | Home/Recents gestures, dock, widgets, settings persistence and restart. Verify the stock 7755 runtime against the newer Flutter/Rust launcher. |
 | [AOD v4.0](https://modscenter.org/modules/HyperOS-AOD) | MIUIAod 2458.3 ARM64. The r8s already advertises doze/AOD. | Screen wake, transition, clocks, editor, notification display and low-brightness fingerprint unlock. Keep full-screen AOD off until panel low-power mode is qualified. |
 | [iOS27 control center v1.1](https://modscenter.org/modules/ios-control-center) | The HyperOS 4 plugin matches the donor version 18.3.2.57.0. | Status bar, Control Center, volume, notifications and island behavior before combining with runtime modules. |
-| [Screenshot v1.1](https://github.com/Mods-Center/HyperOS-Screenshot-mod/releases/tag/V1.1) | Editor 1.6.3.40, older than the donor 1.6.3.41 and installed update 1.6.3.47. | Test capture, share/edit and save on a clean test build. Check update precedence with the existing user package. |
+| [Screenshot v1.1](https://gitlab.com/mods-center/HyperOS-Screenshot-mod/-/releases/v1.1) | Editor 1.6.3.40, older than the donor 1.6.3.41 and installed update 1.6.3.47. | Test capture, share/edit and save on a clean test build. Check update precedence with the existing user package. |
 
 The candidate r8s modules stage exact APK paths from the four archives
 by SHA-256. The build tool signs the four replacement system APKs

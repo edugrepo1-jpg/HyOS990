@@ -40,7 +40,7 @@ MODS = (
     (
         "HyperOS_ScreenshotV1.1@kashis_cringey_stuffs.zip",
         "da77d8473657d9ccd827f1bf2f5dfd3b3cbaed3557bf6829a9fe62016cd06fbe",
-        None, "Mods-Center/HyperOS-Screenshot-mod/releases/download/V1.1",
+        89433226, "HyperOS-Screenshot-mod/1.1",
         {"files/MIUIScreenshot.apk": "app/MIUIScreenshot/MIUIScreenshot.apk"},
     ),
 )
@@ -58,7 +58,7 @@ def obtain_archive(work, name, digest, project, release):
         archive = Path(archive_dir) / name
     else:
         archive = work / name
-        base = f"https://gitlab.com/api/v4/projects/{project}/packages/generic" if project else "https://github.com"
+        base = f"https://gitlab.com/api/v4/projects/{project}/packages/generic"
         subprocess.run(
             ["curl", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
              "--proto-redir", "=https", "--retry", "3", "--output", str(archive),
