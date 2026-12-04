@@ -24,7 +24,8 @@ bash scripts/gatekeeper_build.sh r8s
 ORANGEFOX_JOBS=24 bash devices/r8s/recovery/build.sh /path/to/OrangeFox_y2s /path/to/fox_12.1
 ```
 
-The result is `/path/to/fox_12.1/out/target/product/r8s/recovery.img`. Before
+The result is `$ANDROID_PRODUCT_OUT/recovery.img`. The build unpacks the final
+image and compares its MTP library and `adbd` with the built files. Before
 deploying, verify the boot header, AVB footer, r8s kernel and DT images, and the
 TEEGRIS binaries in the ramdisk. Save a confirmed backup of the active recovery
 before replacing it.

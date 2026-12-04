@@ -68,7 +68,7 @@ lunch twrp_r8s-eng || exit 1
 mka -j"$jobs" adbd libtwrpmtp-ffs || exit 1
 set -eu
 
-product_out="$platform/out/target/product/r8s"
+product_out="${ANDROID_PRODUCT_OUT:?OrangeFox lunch did not set the product output.}"
 # The incremental image rule can keep the previous ramdisk's MTP library even
 # after rebuilding the shared module. Stage its matching copy before packing.
 mtp_library="$product_out/system/lib64/libtwrpmtp-ffs.so"
@@ -82,7 +82,4 @@ mka -j"$jobs" recoveryimage || exit 1
 set -eu
 cmp -- "$mtp_library" "$ramdisk_mtp"
 
-image="$product_out/recovery.img"
-[[ $(stat -c %s "$image") == 69009408 ]]
-printf 'OrangeFox SM-G780F\n'
-sha256sum -- "$image"
+bash "$hyos/devices/r8s/recovery/verify.sh" "$platform" "$product_out"
