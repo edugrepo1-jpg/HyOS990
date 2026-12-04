@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<config>
+    <!-- Android recreates the system eSE process on demand. Its Application
+         starts SecureElementService before the first OMAPI request returns. -->
+    <allow-in-power-save package="com.android.se" />
+</config>

@@ -315,3 +315,27 @@ and r8s does not inherit it.
   with the newly enrolled print. The kernel showed the 742-nit
   mask during presses. Android reported one template and two
   successful authentications under SELinux enforcing.
+- 2026-12-04 — December 3 regression review on the r8s. Wi-Fi routed
+  traffic via `wlan0` after the optical changes. The user applied a
+  wallpaper or clock in the lock-screen editor and checked the result
+  on the lock screen. `libmisurfaceflinger.so` contains the privacy-mode
+  cache instruction at 0x636d0, which addresses the repeated warnings
+  when the Xiaomi Composer extension is absent. This validates the
+  cache change on Exynos.
+  The NFC controller activated the card and negotiated ISO-DEP. The
+  NDEF probe on that card failed; validation needs a known NDEF tag.
+  This test also reproduced the system eSE service crash during
+  background startup. Android's temporary allowlist for UID 1068 let
+  the service start and register OMAPI. The Samsung NFC module
+  now supplies the per-package system configuration for that startup.
+  NFC contactless payments and eSE applet access were outside that
+  check. This device advertises no eUICC feature, and only one SIM was
+  active. The reported x1slte dual-SIM issue belongs to another target.
+  The three Xiaomi retail apps are present on the installed 0.2.7
+  before debloat. The current r8s source removes their three verified
+  preload directories from product on future images.
+  BiometricService only registered the Goodix fingerprint sensor.
+  The donor face enrollment activity is present with no Face HAL.
+  The Xiaomi camera launched and began streaming camera ID 0.
+  The Artisan ROM One UI 8.5 camera is now the requested donor for
+  the camera port.
