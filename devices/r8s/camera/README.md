@@ -54,14 +54,11 @@ and native ARM64 libraries. Samsung framework API calls, camera HAL
 vendor tags, optional processing libraries, companion services and each
 library's ELF dependencies require further verification.
 
-The tracked APK places `Resolution`, `CapabilityProvider` and
-`CustomMultiCameraIdController` in `classes3.dex`. The Artisan runtime
-patch targets those classes in `classes4.dex`, and its default-value
-edits include hunks that do not apply cleanly to the tracked APK.
-Compare with the camera extracted from the firmware used by the successful
-Artisan build before adapting those changes. The Food detector is pulled from
-the r8s stock firmware by that build. Donor ODEX and VDEX depend on the
-donor boot classpath.
+The tracked APK is version 16.0.00.58 and puts the main camera
+classes in `classes3.dex`. The successful Artisan build uses firmware
+APK 16.5.02.36. Its classes match the r8s runtime patch in
+`classes4.dex` when decoded with Apktool's `--no-debug-info` option.
+The Food detector comes from the r8s stock firmware.
 
 Qualify app startup, preview, capture and playback on all four physical
 lenses before making the Samsung camera the default. Test video with
@@ -94,5 +91,58 @@ namespace and symbol compatibility with HyperOS before integrating
 them. The app also references
 Samsung-specific runtime types including `SemFloatingFeature`,
 `SemDvfsManager` and the camera service worker.
-The three r8s camera runtime patches still require Artisan's prior
-build transformations when applied to a fresh stock APK.
+All three r8s patches applied exactly to 16.5.02.36 with the same
+Apktool disassembly option as Artisan CI.
+
+## Standalone r8s test APK
+
+Prepare the APK on ServerHive using the extracted firmware trees and
+the ARM64 directory of the Samsung imagecodec APEX payload.
+
+```bash
+bash devices/r8s/camera/prepare_artisan_probe.sh \
+    /path/to/S926BXXSHDZI1/system/system \
+    /path/to/G780FXXSOFYJ1/system/system \
+    /path/to/imagecodec-payload/lib64 \
+    /path/to/server/output
+```
+
+This target builds an app with the original Samsung camera package name
+and keeps Xiaomi Camera as a separate installed application. It uses the
+project test environment's signing key. It is outside the normal ROM build
+until the preview, photo and video tests pass on the r8s.
+
+The camera feature XML is loaded from app-private storage. The storage
+adapter uses the current Android storage manager for SD and USB volumes.
+The camera's Samsung feature readers use the r8s camera settings, and
+the region calls use the device locale. The version bridge reads the
+device's original Android API level and uses the r8s stock One UI 5.1
+value internally when the donor camera requires a known feature enum.
+The app uses Android's per-user, Wi-Fi display status and per-subscription
+call-state lookups. The standalone APK skips the Samsung carrier-video
+query because HyperOS lacks the Samsung telephony service. The app's
+separate audio-mode check and Android camera arbitration stay in place.
+Samsung microphone zoom is unavailable on the standalone path because
+HyperOS does not implement its audio-service command.
+
+Native codec loading and Samsung framework calls still need on-device
+qualification. Confirm the activity stays open in logcat and that
+CameraService shows a live session before testing captures.
+
+## Physical lenses and the ColorOS reference
+
+ColorOS r8s validated the main sensor at ID 0, front at ID 1, ultra-wide
+at ID 2, and 3x telephoto at ID 50. Its port registers ID 50 after
+reading rear-facing Camera2 characteristics and confirming JPEG
+output sizes. It keeps the lens selector available after switching
+to telephoto and qualifies each lens separately for Photo, Video, Pro
+and Night. The same r8s running HyOS reports focal lengths of 5.4 mm
+(main), 3.72 mm (front), 1.74 mm (ultra-wide) and 7.12 mm (telephoto).
+See the [ColorOS lens fix](https://github.com/At30c/ColorOS17-Exynos990/commit/3a1756de08dc452c8d55a32767b3924948f290a4).
+
+Under HyOS, the Artisan preview initially requested `BACK_SEAMLESS_ZOOM`
+at ID 20, which is absent from CameraService. The test APK disables
+that logical zoom capability in the app-local feature XML. The
+physical ultra-wide and telephoto IDs stay at 2 and 50. Lens selection,
+visibility of the zoom controls after each switch and saved capture
+quality still need validation on this ROM.

@@ -39,6 +39,15 @@ and r8s does not inherit it.
 
 ## Record
 
+- 2026-12-04 — Added a standalone Artisan Samsung Camera 16.5.02.36
+  qualification target. It applies Artisan's three r8s patches and
+  builds the test APK from pinned Samsung firmware inputs. On HyperOS
+  the app reached Android's runtime permission screen after switching
+  away from the missing logical camera ID 20. The physical IDs match
+  the ColorOS tests. Continue qualification with a live preview on each
+  lens, saved photos and video. See `camera/README.md` for the inputs,
+  compatibility adaptations and mode checklist.
+
 - 2026-12-04 — Added the SM-G780F OrangeFox 12.1 build under
   `devices/r8s/recovery/`. It uses the compiled r8s GM kernel and matching
   DTB/DTBO, a 2048-byte boot image page size, and a recovery partition size
