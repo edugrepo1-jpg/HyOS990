@@ -39,6 +39,14 @@ and r8s does not inherit it.
 
 ## Record
 
+- 2026-12-04 — Enabled the r8s Dynamic Island alignment module. On the
+  connected handset the donor overlay resolved the camera center to
+  81.023 px; the r8s LineageOS panel reference centers it at 60 px.
+  Rebuilt the installed overlay and verified the resource table and ID.
+  Added build-time candidates for the four Mods Center app replacements
+  and the launcher companion. The candidates require r8s hardware
+  qualification before activation. See `hyperos-mods.md`.
+
 - 2026-12-04 — Added a standalone Artisan Samsung Camera 16.5.02.36
   qualification target. It applies Artisan's three r8s patches and
   builds the test APK from pinned Samsung firmware inputs. On HyperOS

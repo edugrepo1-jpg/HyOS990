@@ -1,0 +1,4 @@
+app/MIUIScreenshot/oat
+app/MIUISystemUIPlugin/oat
+priv-app/MIUIAod/oat
+priv-app/MiuiHome/oat
