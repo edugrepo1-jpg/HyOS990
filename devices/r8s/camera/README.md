@@ -124,7 +124,9 @@ audio-mode listener for call transitions without adding phone permissions.
 It keeps the HyperOS display profile and Android window sizing. Samsung
 microphone zoom is unavailable because HyperOS does not implement its
 audio-service command. The standalone APK leaves performance hints to the
-HyperOS power HAL.
+HyperOS power HAL. It also disables the Samsung voice shutter until its
+speech engine is available. The preview bridge uses Android Camera2
+output constructors while preserving the donor's encoded stream hints.
 
 Native codec loading and Samsung framework calls still need on-device
 qualification. Confirm the activity stays open in logcat and that

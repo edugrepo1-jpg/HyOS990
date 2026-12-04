@@ -134,6 +134,51 @@ def adapt_performance_hints(code):
     )
 
 
+def adapt_view_calls(code):
+    # Keep the app layouts and omit One UI's additional pointer and shape styling.
+    code = re.sub(
+        r"^[ \t]*invoke-virtual(?:/range)? \{[^}]*\}, Landroid/(?:widget|view)/[^ ;]+;"
+        r"->sem(?:SetHoverPopupType[(]I[)]|SetButtonShapeEnabled[(]Z[)]|"
+        r"SetRoundedCorners[(]I(?:Landroid/util/Pair;)?[)]|SetRoundedCornerColor[(]II[)])V\n",
+        "",
+        code,
+        flags=re.MULTILINE,
+    )
+    # Samsung's donor implementation of the SurfaceView reset is already a no-op.
+    code = re.sub(
+        r"^[ \t]*invoke-virtual \{[^}]*\}, Landroid/view/SurfaceView;"
+        r"->semResetRenderNodePosition[(][)]V\n",
+        "",
+        code,
+        flags=re.MULTILINE,
+    )
+    return code.replace("->semRequestAccessibilityFocus()Z", "->requestAccessibilityFocus()Z").replace(
+        "->semClearAccessibilityFocus()V", "->clearAccessibilityFocus()V"
+    ).replace(
+        "Landroid/view/ViewGroup$MarginLayoutParams;->semSetMarginsRelative(IIII)V",
+        "Landroid/view/ViewGroup$MarginLayoutParams;->setMarginsRelative(IIII)V",
+    ).replace(
+        "Landroid/view/Display;->semGetType()I",
+        "Landroid/view/Display;->getType()I",
+    )
+
+
+def adapt_system_keys(code):
+    # The OEM hook reserves Home and Recents. Leave them to Android.
+    return replace_method(
+        code, "private synthetic lambda$requestSystemKeyEvents$2(ZILjava/lang/Integer;)V",
+        "Lcom/samsung/android/view/SemWindowManager;",
+        "    .locals 0\n\n    return-void\n",
+    )
+
+
+def adapt_camera_outputs(code):
+    return code.replace(
+        "Landroid/hardware/camera2/params/OutputConfiguration;->semCreateOutputConfiguration(",
+        f"L{APP}/HyosCameraOutput;->create(",
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apktool_tree", type=Path)
@@ -177,12 +222,14 @@ def main():
 
     display_util, = root.glob(f"smali*/{APP}/util/Util.smali")
     updates[display_util] = adapt_display(display_util.read_text())
+    window_manager, = root.glob(f"smali*/{APP}/CameraWindowManager.smali")
+    updates[window_manager] = adapt_system_keys(window_manager.read_text())
 
     for file in root.glob("smali*/**/*.smali"):
         code = updates[file] if file in updates else file.read_text()
         methods = set(pattern.findall(code))
         adapted = adapt_audio_tags(VERSION_READ.sub(replace_version, code)).replace(user_id, android_user_id)
-        adapted = adapt_performance_hints(adapted)
+        adapted = adapt_camera_outputs(adapt_view_calls(adapt_performance_hints(adapted)))
         # Post-processing selects its storage paths for the user running this APK.
         adapted = adapted.replace(
             "Landroid/app/ActivityManager;->semGetCurrentUser()I", android_user_id
@@ -216,7 +263,7 @@ def main():
     updates[loader] = code
     for file, code in updates.items():
         file.write_text(code)
-    for name in ("HyosCameraRegion.smali", "HyosCameraPerformance.smali"):
+    for name in ("HyosCameraRegion.smali", "HyosCameraPerformance.smali", "HyosCameraOutput.smali"):
         shutil.copy2(Path(__file__).with_name(name), app.parent)
 
 

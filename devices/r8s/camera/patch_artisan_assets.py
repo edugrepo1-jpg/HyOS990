@@ -45,9 +45,11 @@ def write_features(source, destination):
     if len(seamless) != 1:
         raise ValueError("expected one seamless zoom feature in the donor")
     seamless[0].set("value", "false")
-    for node in tree.iter("local"):
-        if node.get("name") == "SUPPORT_VOICE_COMMAND":
-            node.set("value", "false")
+    # The donor's default is true when the r8s XML has no override.
+    voice = tree.find("local[@name='SUPPORT_VOICE_COMMAND']")
+    if voice is None:
+        voice = ET.SubElement(tree.getroot(), "local", name="SUPPORT_VOICE_COMMAND")
+    voice.set("value", "false")
     tree.write(destination, encoding="utf-8", xml_declaration=True)
 
 
