@@ -9,6 +9,9 @@ on:
           - loader
           - shared
         default: loader
+      kernel_run_id:
+        description: Kernel run to reuse (leave empty to compile the GM kernel)
+        type: string
 
 permissions:
   contents: read
@@ -65,17 +68,57 @@ jobs:
           sudo docker image prune -af || true
           df -h "$GITHUB_WORKSPACE"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: inputs.kernel_run_id != ''
         with:
           name: r8s-gm-v5-kernel
           path: out/kernel/out-lineage/r8s
           github-token: ${{ github.token }}
-          run-id: 47236144237
-      - name: Verify the r8s kernel and check boot configuration
-        working-directory: out/kernel/out-lineage/r8s
+          run-id: ${{ inputs.kernel_run_id }}
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/tools/kernel
+          key: r8s-kernel-tools-${{ runner.os }}-${{ hashFiles('scripts/dependencies.sh') }}
+          restore-keys: r8s-kernel-tools-${{ runner.os }}-
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: image-tools
+        with:
+          path: |
+            out/tools/android-tools/bin
+            out/tools/erofs-utils/bin
+          key: r8s-image-tools-ubuntu24-${{ hashFiles('scripts/android_tools.sh', 'scripts/erofs_utils.sh', 'patches/android-tools/**') }}
+      - name: Prepare HyOS build dependencies
+        env:
+          KERNEL_RUN_ID: ${{ inputs.kernel_run_id }}
         run: |
+          if [[ ! -c /dev/fuse ]]; then sudo modprobe fuse; fi
+          test -c /dev/fuse
+          if [[ -z $KERNEL_RUN_ID || $BOOT_MODE == loader ]]; then
+            sudo apt-get update
+            sudo apt-get install -y libelf-dev libssl-dev binutils-aarch64-linux-gnu
+          fi
+          ./build.sh r8s deps
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.image-tools.outputs.cache-hit != 'true'
+        with:
+          path: |
+            out/tools/android-tools/bin
+            out/tools/erofs-utils/bin
+          key: ${{ steps.image-tools.outputs.cache-primary-key }}
+      - name: Compile the GM r8s kernel
+        if: inputs.kernel_run_id == ''
+        run: |
+          ./build.sh r8s kernel
+          install -m 0644 out/kernel/build-lineage/r8s/.config out/kernel/out-lineage/r8s/build.config
+      - name: Verify the r8s kernel and check boot configuration
+        run: |
+          source scripts/dependencies.sh
+          source scripts/device.sh
+          hyos_load_device r8s
+          kernel_commit=$(hyos_catalog KERNEL_COMMIT)
+          cd out/kernel/out-lineage/r8s
           sha256sum --check --strict SHA256SUMS
           grep -Fx 'device=r8s' origin.txt
-          grep -Fx 'commit=1a781d0331ae4bf4dea6d99be05af1df8c333310' origin.txt
+          grep -Fx "commit=$kernel_commit" origin.txt
           grep -Fx 'CONFIG_MODEL_R8S=y' build.config
           grep -Fx 'CONFIG_KSU=y' build.config
           grep -Fx 'CONFIG_KSU_SUSFS=y' build.config
@@ -97,30 +140,6 @@ jobs:
             }
             print "Verified SM-G780F DTBO revision ranges\n";
           '
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: out/tools/kernel
-          key: r8s-kernel-tools-${{ runner.os }}-${{ hashFiles('scripts/dependencies.sh') }}
-          restore-keys: r8s-kernel-tools-${{ runner.os }}-
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        id: image-tools
-        with:
-          path: |
-            out/tools/android-tools/bin
-            out/tools/erofs-utils/bin
-          key: r8s-image-tools-ubuntu24-${{ hashFiles('scripts/android_tools.sh', 'scripts/erofs_utils.sh', 'patches/android-tools/**') }}
-      - name: Prepare HyOS build dependencies
-        run: |
-          if [[ ! -c /dev/fuse ]]; then sudo modprobe fuse; fi
-          test -c /dev/fuse
-          ./build.sh r8s deps
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        if: steps.image-tools.outputs.cache-hit != 'true'
-        with:
-          path: |
-            out/tools/android-tools/bin
-            out/tools/erofs-utils/bin
-          key: ${{ steps.image-tools.outputs.cache-primary-key }}
       - name: Download and verify the pinned HyperOS donor
         run: |
           scripts/downloader.sh hyperos download --config configs/hyperos.conf \

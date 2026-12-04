@@ -122,3 +122,6 @@ and r8s does not inherit it.
   checks that all eight images fit the r8s dynamic partition group. The
   shared-boot integration package omits the OTA feed. The loader variant
   requires the per-slot boot image in the recovery ZIP.
+- 2026-12-03 — The ROM workflow can reuse a specific successful r8s kernel
+  run, or build the same GM kernel on GitHub from the version in the checkout.
+  The ROM job verifies the resulting source pin, device, config and hashes.
